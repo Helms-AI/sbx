@@ -127,7 +127,7 @@ mkdir "$scratch/home" "$scratch/prefix"
 HOME="$scratch/home" npm install --offline --ignore-scripts --no-audit --no-fund \
   --global=false --no-save --no-package-lock --prefix "$scratch/prefix" \
   --cache "$scratch/cache" --userconfig "$scratch/user.npmrc" \
-  --globalconfig "$scratch/global.npmrc" "$release_dir/ryanhelms-sbx-0.1.0-alpha.0.tgz"
+  --globalconfig "$scratch/global.npmrc" "$release_dir/ryanhelms-sbx-0.1.0-alpha.1.tgz"
 "$scratch/prefix/node_modules/.bin/sbx" --help
 ```
 
@@ -136,8 +136,8 @@ To put `sbx` on your `PATH`, install the tarball globally. Either give npm the
 file, or give it the URL of the asset on the GitHub Release.
 
 ```sh
-npm install -g ./ryanhelms-sbx-0.1.0-alpha.0.tgz
-npm install -g https://github.com/Helms-AI/sbx/releases/download/v0.1.0-alpha.0/ryanhelms-sbx-0.1.0-alpha.0.tgz
+npm install -g ./ryanhelms-sbx-0.1.0-alpha.1.tgz
+npm install -g https://github.com/Helms-AI/sbx/releases/download/v0.1.0-alpha.1/ryanhelms-sbx-0.1.0-alpha.1.tgz
 ```
 
 `@ryanhelms/sbx` is not on an npm registry, so `npm install @ryanhelms/sbx`
@@ -313,8 +313,8 @@ lists them under `providers`, with the instance this machine resolved:
 
 ```json
 "providers": {
-  "runtime": { "type": "docker", "version": "0.1.0-alpha.0", "instance": "docker-local" },
-  "processes": { "type": "native", "version": "0.1.0-alpha.0", "instance": "native" }
+  "runtime": { "type": "docker", "version": "0.1.0-alpha.1", "instance": "docker-local" },
+  "processes": { "type": "native", "version": "0.1.0-alpha.1", "instance": "native" }
 }
 ```
 

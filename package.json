@@ -1,6 +1,6 @@
 {
   "name": "@ryanhelms/sbx",
-  "version": "0.1.0-alpha.0",
+  "version": "0.1.0-alpha.1",
   "private": true,
   "description": "Discover runtime inputs and compile sandbox plans for a local development directory",
   "license": "Apache-2.0",
