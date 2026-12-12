@@ -6,8 +6,8 @@
   "author": {
     "name": "ryanhelms"
   },
-  "homepage": "https://github.com/ryanhelms/sbx",
-  "repository": "https://github.com/ryanhelms/sbx",
+  "homepage": "https://github.com/Helms-AI/sbx",
+  "repository": "https://github.com/Helms-AI/sbx",
   "suggestedPrompts": [
     "Detect this repository's runtime requirements and draft a sandbox.yaml overlay",
     "Validate and explain the sbx sandbox plan for this directory",

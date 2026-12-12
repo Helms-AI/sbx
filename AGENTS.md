@@ -71,7 +71,7 @@ selected provider. An omitted provider or `none` disables the role.
 
 1. Branch from `main`, one branch per issue.
 2. Open a pull request into `main` early. Put `Closes #<issue>` and
-   `Task-Ref: github-issues/ryanhelms%2Fsbx/<issue>` in its body.
+   `Task-Ref: github-issues/helms-ai%2Fsbx/<issue>` in its body.
 3. Merge once the required checks pass and the change has been reviewed.
 4. GitHub deletes the branch on merge.
 

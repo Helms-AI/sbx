@@ -160,7 +160,7 @@ import { fileURLToPath } from 'node:url';
 const MANAGED_SHIM_MARKER = '# sbx-managed-shim';
 const MANAGED_VERSION_PREFIX = '# sbx-managed-version: ';
 const SHELL_RC_MARKER = '# sbx-bootstrap';
-const DEFAULT_REPOSITORY = 'ryanhelms/sbx';
+const DEFAULT_REPOSITORY = 'Helms-AI/sbx';
 const SEMVER_PATTERN = /\b(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)\b/;
 
 export class ProvisionError extends Error {

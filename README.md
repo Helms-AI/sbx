@@ -137,7 +137,7 @@ file, or give it the URL of the asset on the GitHub Release.
 
 ```sh
 npm install -g ./ryanhelms-sbx-0.1.0-alpha.0.tgz
-npm install -g https://github.com/ryanhelms/sbx/releases/download/v0.1.0-alpha.0/ryanhelms-sbx-0.1.0-alpha.0.tgz
+npm install -g https://github.com/Helms-AI/sbx/releases/download/v0.1.0-alpha.0/ryanhelms-sbx-0.1.0-alpha.0.tgz
 ```
 
 `@ryanhelms/sbx` is not on an npm registry, so `npm install @ryanhelms/sbx`

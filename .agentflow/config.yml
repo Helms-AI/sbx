@@ -32,7 +32,7 @@ code_hosting:
 task_management:
   provider: "github-issues"
   settings:
-    repository: ryanhelms/sbx
+    repository: Helms-AI/sbx
 knowledge_base:
   provider: "repository"
 devops:
