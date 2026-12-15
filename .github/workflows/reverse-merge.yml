@@ -1,0 +1,59 @@
+name: Reverse-merge base branch into open PRs
+
+on:
+  push:
+    branches: [main, develop, master]
+  workflow_dispatch:
+    inputs:
+      base_branch:
+        description: "Base branch to reverse-merge into open PRs (defaults to current branch)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: reverse-merge-${{ github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  update-prs:
+    runs-on: ubuntu-latest
+    env:
+      HAS_SITE_KEY: ${{ github.repository_owner == 'Helms-AI' && secrets.HELMS_SITE_APP_PRIVATE_KEY != '' }}
+    steps:
+      - name: Mint Helms AI App token (so updated PRs re-run CI)
+        id: app
+        if: env.HAS_SITE_KEY == 'true'
+        continue-on-error: true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
+        with:
+          client-id: Iv23likTK8TV55XKzwy1
+          private-key: ${{ secrets.HELMS_SITE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Reverse-merge base branch into all open PRs
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+          BASE_BRANCH: ${{ inputs.base_branch || github.ref_name }}
+        run: |
+          prs=$(gh pr list --repo "$GITHUB_REPOSITORY"             --base "$BASE_BRANCH"             --state open             --limit 100             --json number,mergeable             --jq '.[] | select(.mergeable != "CONFLICTING") | .number')
+
+          if [ -z "$prs" ]; then
+            echo "No open non-conflicting PRs targeting $BASE_BRANCH."
+            exit 0
+          fi
+
+          for pr in $prs; do
+            echo "Reverse-merging $BASE_BRANCH into PR #$pr..."
+            if gh api -X PUT "repos/$GITHUB_REPOSITORY/pulls/$pr/update-branch" >/dev/null 2>&1; then
+              echo "Updated PR #$pr"
+            else
+              echo "Skipped PR #$pr (already up to date, conflict, or branch protection)"
+            fi
+          done
