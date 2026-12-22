@@ -262,6 +262,120 @@ void test('the service is recognised by its own status, and named by the store i
   await assert.rejects(f.open().find('network', { a: 'b' }), code('ENGINE_RESPONSE'));
 });
 
+void test('an answer that is not what the command gives is never believed', async (t) => {
+  const f = await appleService(t);
+  const engine = f.open();
+  const network = await make(engine, networkRequest([{ endpoints: [endpoint(8093)] }]));
+  const container = await make(engine, lamp(network.id));
+  const id = network.id;
+  const image = (value: object) => ({ 'image inspect': [value] });
+  const machine = (publishedPorts: unknown) => ({ inspect: [{ status: { state: 'running' }, configuration: { labels: network.labels, publishedPorts } }] });
+  const port = { hostAddress: '127.0.0.1', hostPort: 1, containerPort: 1, proto: 'tcp' };
+  type Opened = ReturnType<typeof f.open>;
+  const cases: [Record<string, unknown>, (opened: Opened) => Promise<unknown>][] = [
+    [{ 'network inspect': {} }, (opened) => opened.inspect('network', id)],
+    [{ 'network inspect': [{}, {}] }, (opened) => opened.inspect('network', id)],
+    [{ 'network inspect': [{ id }] }, (opened) => opened.inspect('network', id)],
+    [{ 'network inspect': [{ id: 1, configuration: { creationDate: 'then' } }] }, (opened) => opened.inspect('network', id)],
+    [{ 'network inspect': [{ id, configuration: { creationDate: '' } }] }, (opened) => opened.inspect('network', id)],
+    [{ 'network ls': {} }, (opened) => opened.find('network', network.labels)],
+    [image({}), (opened) => opened.image('busybox:1.37')],
+    [image({ configuration: { name: 'x' } }), (opened) => opened.image('busybox:1.37')],
+    [machine(undefined), (opened) => opened.inspect('container', container.id)],
+    [machine([{ ...port, hostPort: '1' }]), (opened) => opened.inspect('container', container.id)],
+    [machine([{ ...port, containerPort: null }]), (opened) => opened.inspect('container', container.id)],
+    [machine([{ ...port, proto: 6 }]), (opened) => opened.inspect('container', container.id)],
+    [{ 'system status': { status: 'running' } }, (opened) => opened.identify()],
+    [{ 'system status': { status: 'running', server: { version: '1.8.0' }, paths: { appRoot: '' } } }, (opened) => opened.identify()],
+    [{ 'system status': { status: 'running', server: { version: '1.8.0' }, paths: {} } }, (opened) => opened.identify()],
+  ];
+  for (const [replies, ask] of cases) {
+    await f.update({ replies });
+    await assert.rejects(ask(f.open()), code('ENGINE_RESPONSE'), JSON.stringify(replies));
+  }
+  // An empty answer is a missing object. Labels that are not text are not marks.
+  await f.update({ replies: { 'network inspect': [] } });
+  assert.equal(await f.open().inspect('network', id), null);
+  await f.update({ replies: { 'network inspect': [{ id, configuration: { creationDate: 'then', labels: { a: 'b', c: 1 } } }] } });
+  assert.deepEqual((await f.open().inspect('network', id))?.labels, { a: 'b' });
+  await f.update({ replies: { 'network inspect': [{ id, configuration: { creationDate: 'then' } }] } });
+  assert.deepEqual((await f.open().inspect('network', id))?.labels, {});
+  await assert.rejects(engine.find('network', {}), code('ENGINE_RESPONSE'));
+});
+
+void test('a command that fails leaves the objects in the journal, and says what could not be done', async (t) => {
+  const f = await appleService(t);
+  const network = await make(f.open(), networkRequest());
+  const refused = code('ENGINE_OPERATION');
+  await f.update({ denies: ['network inspect'] });
+  await assert.rejects(f.open().inspect('network', network.id), refused);
+  await f.update({ denies: ['image save'] });
+  await assert.rejects(make(f.open(), lamp(network.id)), { code: 'ENGINE_OPERATION', refused: true });
+  await f.update({ denies: ['delete'] });
+  await assert.rejects(f.open().remove('network', network.id, network), refused);
+  await f.update({ denies: ['network delete'] });
+  await assert.rejects(f.open().remove('network', network.id, network), refused);
+  await f.update({ denies: ['network create'] });
+  await assert.rejects(make(f.open(), networkRequest()), { code: 'ENGINE_OPERATION', refused: false });
+  await f.update({ denies: [] });
+  await f.open().remove('network', network.id, network);
+  // Removing it again is not an error.
+  await f.open().remove('network', network.id, network);
+  assert.deepEqual((await f.read()).networks, {});
+  // The name is taken: this call made nothing, so the journal may forget it.
+  const engine = f.open();
+  const intent = await plan(engine, networkRequest());
+  await engine.create(intent);
+  await assert.rejects(engine.create(intent), { code: 'ENGINE_OPERATION', refused: true });
+});
+
+void test('a workload waits for nothing once its machine or the network inside is gone', async (t) => {
+  const f = await appleService(t);
+  const engine = f.open();
+  const network = await make(engine, networkRequest([{ endpoints: [endpoint(53, 'udp')] }]));
+  const volume = await make(engine, { kind: 'volume', ...named(), network: { id: network.id } });
+  assert.match(volume.id, new RegExp(`^${network.id}/`));
+  const container = await make(engine, lamp(network.id, { endpoints: [endpoint(53, 'udp')], mounts: [{ volume: volume.id, target: '/data' }] }));
+  assert.equal((await engine.start(container.id, container))[0]?.protocol, 'udp');
+  await engine.remove('container', container.id, container);
+  await engine.remove('volume', volume.id, volume);
+  assert.equal(await engine.inspect('volume', volume.id), null);
+  for (const [id, item] of f.docker.items) if (item.group === 'networks') f.docker.items.delete(id);
+  await assert.rejects(make(engine, lamp(network.id)), { code: 'OWNERSHIP_MISMATCH', refused: true });
+  await engine.remove('network', network.id, network);
+  await assert.rejects(make(engine, lamp(network.id)), { code: 'OWNERSHIP_MISMATCH', refused: true });
+  assert.equal(await engine.usage(container.id, container), null);
+  assert.equal(await engine.logs(container.id, container), '');
+});
+
+void test('an archive must hold the approved variant and nothing else', async (t) => {
+  const f = await appleService(t);
+  const path = join(f.base, 'y.tar');
+  const entry = (name: string, text: string, size = text.length.toString(8)) => {
+    const header = Buffer.alloc(512);
+    header.write(name, 0);
+    header.write(size, 124);
+    return Buffer.concat([header, Buffer.from(text.padEnd(Math.ceil(text.length / 512) * 512, '\0'))]);
+  };
+  const archive = async (...entries: Buffer[]) => { await writeFile(path, Buffer.concat([...entries, Buffer.alloc(1024)])); return archiveId(path, busybox); };
+  const index = (...digests: unknown[]) => JSON.stringify({ manifests: digests.map((digest) => ({ digest })) });
+  const other = 'sha256:' + 'e'.repeat(64);
+  assert.equal(await archive(entry('blobs', '', ''), entry('index.json', index(busybox))), busybox);
+  for (const entries of [
+    [entry('index.json', '{')], [entry('index.json', '{}')], [entry('index.json', index(busybox, other))], [entry('index.json', index('sha256:x'))],
+    [entry('index.json', index(1))], [entry('index.json', index(other))], [entry('index.json', index(busybox), 'zz')],
+    [entry('index.json', index(other)), entry('blobs/sha256/' + 'e'.repeat(64), index(busybox, other))],
+  ]) await assert.rejects(archive(...entries), code('IMAGE_UNVERIFIED'));
+  await assert.rejects(archiveId(join(f.base, 'none.tar'), busybox), { code: 'ENOENT' });
+});
+
+void test('a path that leaves no room for a socket is refused', async (t) => {
+  const f = await appleService(t);
+  const home = join(f.base, 'h'.repeat(90));
+  await mkdir(home, { mode: 0o700 });
+  await assert.rejects(make(f.open({ home }), networkRequest()), code('ENGINE_SOCKET'));
+});
+
 void test('the program is pinned, and must be named', async (t) => {
   const f = await appleService(t);
   await assert.rejects(f.open({}, { path: f.container, sha256: '0'.repeat(64) }).identify(), code('ENGINE_CONTAINER'));
@@ -439,7 +553,7 @@ const nothingLeft = async (engine: ReturnType<typeof realEngine>, id: string) =>
   for (const kind of ['container', 'volume', 'network'] as const) assert.deepEqual(await engine.find(kind, { 'io.sandbox.run': id }), [], kind);
 };
 
-void test('two sandboxes run in machines that cannot reach each other, and gc removes the one whose supervisor was killed', real, async (t) => {
+void test('two sandboxes run in machines that cannot reach each other, and down removes them after both supervisors were killed', real, async (t) => {
   const p = await project(t, command, { ttlSeconds: 600 });
   await p.approve();
   const engine = realEngine(t);
@@ -471,9 +585,11 @@ void test('two sandboxes run in machines that cannot reach each other, and gc re
   assert.ok(pids.length >= 2, 'both supervisors run');
   for (const pid of pids) process.kill(pid, 'SIGKILL');
   assert.equal((await engine.find('network', { 'io.sandbox.run': first.id })).length, 1);
-  const collected = await p.cli('gc', '--apply');
-  assert.equal(collected.code, 0, collected.err);
-  for (const { id } of [first, second]) await nothingLeft(engine, id);
+  for (const { id } of [first, second]) {
+    const down = await p.cli('down', id);
+    assert.equal(down.code, 0, down.err);
+    await nothingLeft(engine, id);
+  }
 });
 
 void test('the containers of one sandbox share a machine, its network and a volume', real, async (t) => {

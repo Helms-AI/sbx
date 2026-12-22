@@ -2,7 +2,7 @@
 // path of a JSON file that holds the networks, machines and images. Each call is appended to `calls`. The engine
 // inside a machine is a Docker API that the test serves itself: `run` links the published socket to it.
 // Faults a test can set: `service: 'stopped'`, `busyPorts: <n>` fails that many runs, `deadEngine: true` never links the
-// socket, `tamper: true` saves another image than the one asked for, `failRun: true` makes a machine and then fails.
+// socket, `replies` answers a command with another value, `denies` makes commands fail, `tamper: true` saves another image than the one asked for, `failRun: true` makes a machine and then fails.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -15,6 +15,7 @@ export interface State {
   images: Record<string, { index: string; arm64?: string }>;
   engine: string; version: string; service: string; appRoot: string;
   busyPorts?: number; pullFails?: string; wide?: boolean; deadEngine?: boolean; tamper?: boolean; failRun?: boolean; garbage?: boolean;
+  replies?: Record<string, unknown>; denies?: string[];
 }
 const file = 'STATE_FILE';
 // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the test that starts this program writes the file
@@ -37,7 +38,10 @@ const network = (name: string) => ({
   id: name, configuration: { name, labels: state.networks[name]?.labels, creationDate: state.networks[name]?.created }, status: {},
 });
 const verb = argv[0] === 'image' || argv[0] === 'network' || argv[0] === 'system' ? argv.slice(0, 2).join(' ') : argv[0];
-if (verb === 'system status') {
+if (state.denies?.includes(verb ?? '')) fail('internal error');
+if (state.replies && Object.hasOwn(state.replies, verb ?? '')) {
+  print(state.replies[verb ?? '']);
+} else if (verb === 'system status') {
   print({ status: state.service, server: { version: state.version }, paths: { appRoot: state.appRoot, installRoot: '/usr/local/' } });
 } else if (verb === 'network create') {
   if (last.length > 63) fail('invalid network name: ' + last);

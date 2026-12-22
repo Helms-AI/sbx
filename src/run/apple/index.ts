@@ -257,7 +257,7 @@ export function appleBackend(options: Settings = {}, pin?: Pin, limits: Limits =
       });
     },
     async find(kind, labels: Marks) {
-      if (!Object.keys(labels ?? {}).length) throw unexpected();
+      if (!Object.keys(labels).length) throw unexpected();
       const listed = await command.read(['network', 'ls', '--format', 'json']);
       if (!Array.isArray(listed)) throw unexpected();
       const networks = listed.map(networkOf).filter((item): item is Observation => item !== null && isMachine(item.id));

@@ -534,7 +534,7 @@ void test('settings select Podman as they select Docker, and doctor and provider
   assert.deepEqual(prerequisite,
     { id: 'podman', instance: 'podman-local', source: { layer: 'global', file: m.file, line: 5, column: 3 }, ...expected });
   const listed = await sbx('providers', 'ls', '--tree', m.tree);
-  assert.deepEqual(listedData(listed.result).ports[0]?.types, ['docker', 'kubernetes', 'podman']);
+  assert.deepEqual(listedData(listed.result).ports[0]?.types, ['apple', 'docker', 'kubernetes', 'podman']);
   assert.deepEqual(listedData(listed.result).instances.filter(({ type }) => type === 'podman').map(({ name, located, ports }) => [name, located, ports]),
     [['podman', false, []], ['podman-local', true, ['runtime']]]);
 

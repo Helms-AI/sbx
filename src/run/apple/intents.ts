@@ -112,7 +112,7 @@ function workload(request: WorkloadRequest): AppleIntent {
 
 /** Turns one neutral resource request into the intent for it. */
 export function planIntent(request: ResourceRequest): AppleIntent {
-  if (!objectName.test(request?.name ?? '')) refuse('The exact run-scoped name of the object is required.');
+  if (!objectName.test(request.name)) refuse('The exact run-scoped name of the object is required.');
   if (request.kind === 'network') return network(request);
   if (request.kind === 'volume') return volume(request);
   if (request.kind === 'workload') return workload(request);

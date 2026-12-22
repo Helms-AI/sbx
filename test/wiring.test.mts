@@ -233,7 +233,7 @@ void test('an unmet binding fails with PROVIDER_UNBOUND, PROVIDER_UNKNOWN or PRO
   await assert.rejects(runtime('bindings:\n  runtime: {type: podman}\n'), (error) => error instanceof Error &&
     coded('PROVIDER_UNBOUND', shared, 3)(error) && /No podman instance.*defaults\.podman/.test(error.message));
   await assert.rejects(runtime('bindings:\n  runtime: {type: lxc}\n'), (error) => error instanceof Error &&
-    coded('PROVIDER_UNKNOWN', shared, 3)(error) && /Known: docker, kubernetes, native, podman/.test(error.message));
+    coded('PROVIDER_UNKNOWN', shared, 3)(error) && /Known: apple, docker, kubernetes, native, podman/.test(error.message));
   // An instance of an unknown type may sit in the machine file. It fails only when something binds it.
   assert.equal((await runtime('bindings: {}\n')).instance.name, 'docker');
   await assert.rejects(runtime('bindings:\n  runtime: old\n'), coded('PROVIDER_UNKNOWN', join(env.configHome, 'sbx', 'config.yaml'), 4));
@@ -498,8 +498,8 @@ void test('providers ls lists every port, its types, the instances and where eac
   const { exitCode, result } = await sbx('providers', 'ls', '--tree', env.tree, '--json');
   assert.equal(exitCode, 0);
   assert.deepEqual(field(result, 'ports', 0), {
-    port: 'runtime', configurable: true, types: ['docker', 'kubernetes', 'podman'], bound: null,
-    error: { code: 'PROVIDER_UNKNOWN', message: 'No runtime provider is named "nomad". Known: docker, kubernetes, native, podman.',
+    port: 'runtime', configurable: true, types: ['apple', 'docker', 'kubernetes', 'podman'], bound: null,
+    error: { code: 'PROVIDER_UNKNOWN', message: 'No runtime provider is named "nomad". Known: apple, docker, kubernetes, native, podman.',
       location: { file: shared, line: 3, column: 3 } },
   });
   assert.deepEqual(listField(result, 'instances').filter(item => !field(item, 'known')).map(item => field(item, 'name')), []);

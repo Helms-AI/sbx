@@ -423,7 +423,7 @@ void test('a runtime plug-in is selected through settings, and plugin test runs 
   assert.deepEqual(bound.records.runtime, { instance: 'sample-runtime', type: 'sample-runtime', version: '0.1.0', options: {} });
   assert.deepEqual(bound.plugins, [{ port: 'runtime', name: 'sample-runtime', kind: 'runtime', version: '0.1.0', sha256: engine.sha256 }]);
   const listed = await listProviders(wiring);
-  assert.deepEqual(listed.ports[0]?.types, ['docker', 'kubernetes', 'podman', 'sample-runtime']);
+  assert.deepEqual(listed.ports[0]?.types, ['apple', 'docker', 'kubernetes', 'podman', 'sample-runtime']);
   // A checkout can ask but not grant: the repo's shared settings cannot put a plug-in on the port.
   await mkdir(join(box.tree, '.sbx'), { recursive: true });
   for (const text of ['bindings:\n  runtime: sample-runtime\n', 'bindings:\n  runtime: {type: sample-runtime}\n',
