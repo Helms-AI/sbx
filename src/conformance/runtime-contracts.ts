@@ -47,7 +47,7 @@ export interface Engine extends Runtime {
   /** Only an engine that can stream has it. */
   attach?(id: string, expected: Owned, request: {
     argv: string[]; env: string[]; tty: boolean; stdin?: Readable; cwd?: string; size?: { rows: number; columns: number }; signal: AbortSignal;
-  }, write: (stream: 'stdout' | 'stderr', chunk: Buffer) => void): Promise<{ resize(size: { rows: number; columns: number }): Promise<void>; exit: Promise<number> }>;
+  }, write: (stream: 'stdout' | 'stderr', chunk: Buffer) => void): Promise<{ resize(size: { rows: number; columns: number }): Promise<void>; exit: Promise<number>; running(): Promise<boolean> }>;
   /** Only an engine that can stream has it. */
   follow?(id: string, expected: Owned, options: { signal: AbortSignal; live: boolean; since?: number },
     write: (stream: 'stdout' | 'stderr', chunk: Buffer) => void): Promise<void>;

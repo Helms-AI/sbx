@@ -11,7 +11,7 @@ import { enforceCommandPolicy } from '../spi/contracts.ts';
 import { openRunStore } from '../store/index.ts';
 import { callControl, controlUnavailable } from './control.ts';
 import { checkEngine, expectedFor } from './controller.ts';
-import type { AttachRequest, DockerApi, Expected } from './docker-contracts.ts';
+import type { AttachRequest, Attached, DockerApi, Expected } from './docker-contracts.ts';
 import { RunError } from './errors.ts';
 import type { RunRecord, RunStore } from './journal.ts';
 import { outputKey } from './output.ts';
@@ -32,6 +32,7 @@ interface Session { store: RunStore; record: RunRecord; options: ExecOptions }
 const approvalTimeout = 65_000;
 const killAfter = 2_000;
 const watchEvery = 1_000;
+const missedReads = 10;
 const messages = {
   EXEC_WORKLOAD: 'The run has no active service with that ID.',
   EXEC_APPROVAL: 'The run plan or grant changed. Start an approved run to open a command in it.',
@@ -100,7 +101,7 @@ async function withEngine<T>(record: RunRecord, effect: (engine: Engine) => Prom
 
 // An engine keeps a command running after its client has gone, and has no request that ends one. The
 // command and everything it started carry a mark in their environment, so another command can find them.
-const endMarked = `
+const endScript = `
 marked() {
   for p in /proc/[0-9]*; do
     case "
@@ -123,10 +124,21 @@ kill -KILL $(marked "$1") 2>/dev/null
 sleep 1
 [ -z "$(marked "$1")" ]`;
 
-async function endInContainer(record: RunRecord, id: string, expected: Expected, mark: string): Promise<void> {
+/** Ends every process of a container that carries `mark`. Resolves to whether none is left. */
+export async function endMarked(engine: Pick<Engine, 'exec'>, id: string, expected: Expected, mark: string): Promise<boolean> {
+  return (await engine.exec(id, expected, ['/bin/sh', '-c', endScript, 'sh', mark], { timeoutMs: 15_000 })).code === 0;
+}
+
+async function endInContainer(record: RunRecord, id: string, expected: Expected, mark: string, attached: Attached | undefined): Promise<void> {
   const ended = await withEngine(record, async (engine) => {
     if (!(await engine.inspect('container', id))?.running) return true;
-    return (await engine.exec(id, expected, ['/bin/sh', '-c', endMarked, 'sh', mark], { timeoutMs: 15_000 })).code === 0;
+    if (!await endMarked(engine, id, expected, mark)) return false;
+    // A command can drop its mark, so the engine has the last word. It can take a moment to notice the end.
+    for (let attempt = 0; await attached?.running(); attempt++) {
+      if (attempt === 10) return false;
+      await delay(100);
+    }
+    return true;
   }).catch(() => false);
   if (!ended) throw new RunError('EXEC_ABANDONED', 'The command may still be running in the container. It ends with the run.');
 }
@@ -175,6 +187,7 @@ async function inContainer({ record, options }: Session, id: string): Promise<nu
   process.once('exit', restore);
   let resize: (() => void) | undefined;
   let started = false;
+  let attached: Attached | undefined;
   try {
     return await withEngine(record, async (engine) => {
       const argv = options.command ? [...options.command] : [await containerShell(engine, id, expected)];
@@ -182,7 +195,7 @@ async function inContainer({ record, options }: Session, id: string): Promise<nu
       const { TERM = 'xterm-256color', COLORTERM } = process.env;
       // From here an engine that stops answering may have started the command.
       started = true;
-      const attached = await engine.attach(id, expected, {
+      const session = await engine.attach(id, expected, {
         argv, tty, signal: gone.signal, stdin: interactive ? stdin : undefined, cwd, size: tty ? terminalSize() : undefined,
         env: [`SBX_EXEC_ID=${mark}`, ...tty ? [`TERM=${TERM}`] : [], ...tty && COLORTERM ? [`COLORTERM=${COLORTERM}`] : []],
       }, (name, chunk) => {
@@ -192,20 +205,21 @@ async function inContainer({ record, options }: Session, id: string): Promise<nu
         if (error instanceof RunError && refusals.some((code) => code === error.code)) started = false;
         throw error;
       });
+      attached = session;
       if (tty) {
         resize = () => {
           const size = terminalSize();
-          if (size) attached.resize(size).catch(() => {});
+          if (size) session.resize(size).catch(() => {});
         };
         stdout.on('resize', resize);
         // The window may have changed while the command started, and some engines ignore the first size.
         resize();
       }
-      return attached.exit;
+      return session.exit;
     });
   } catch (error) {
     restore();
-    if (started) await endInContainer(record, id, expected, mark);
+    if (started) await endInContainer(record, id, expected, mark, attached);
     if (gone.signal.aborted) return status;
     throw error;
   } finally {
@@ -267,7 +281,8 @@ async function onHost({ store, record, options }: Session, target: ExecTarget & 
   child.once('error', () => exited.reject(new RunError('EXEC_START', 'The command was not found or cannot be run.')));
   child.once('exit', (code, signal) => exited.resolve(exitStatus(code, signal)));
   const send = (signal: NodeJS.Signals) => {
-    if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
+    // A group keeps its number for as long as it has a member. A single process does not.
+    if (child.pid === undefined || (tty && (child.exitCode !== null || child.signalCode !== null))) return;
     try {
       process.kill(tty ? child.pid : -child.pid, signal);
     } catch {
@@ -280,15 +295,18 @@ async function onHost({ store, record, options }: Session, target: ExecTarget & 
     killer ??= setTimeout(() => send('SIGKILL'), killAfter);
   };
   const typed = (signal: NodeJS.Signals) => { if (!tty) send(signal); };
-  const handlers = [['SIGINT', typed], ['SIGQUIT', typed], ['SIGTERM', end], ['SIGHUP', end]] as const;
+  // A shell on a terminal ignores SIGTERM. A hang-up ends it, and it passes that on to its jobs.
+  const handlers = [['SIGINT', typed], ['SIGQUIT', typed], ['SIGTERM', tty ? () => end('SIGHUP') : end], ['SIGHUP', end]] as const;
   for (const [signal, handler] of handlers) process.on(signal, handler);
   const done = new AbortController();
   // The run's journal does not name this process, so `down` cannot end it. This client does.
   void (async () => {
-    while (!done.signal.aborted) {
+    for (let missed = 0; !done.signal.aborted;) {
       await delay(watchEvery, undefined, { signal: done.signal });
       const now = await store.read(record.id).catch(() => undefined);
-      if (!now || over(now, record)) end('SIGHUP');
+      missed = now ? 0 : missed + 1;
+      // One failed read says nothing about the run.
+      if (now ? over(now, record) : missed >= missedReads) end('SIGHUP');
     }
   })().catch(() => {});
   try {
@@ -296,6 +314,8 @@ async function onHost({ store, record, options }: Session, target: ExecTarget & 
   } finally {
     done.abort();
     clearTimeout(killer);
+    // The command has ended, and what it started was told to. Anything left in its group is forced.
+    if (killer && !tty) send('SIGKILL');
     for (const [signal, handler] of handlers) process.off(signal, handler);
   }
 }

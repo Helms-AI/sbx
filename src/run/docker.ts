@@ -490,6 +490,11 @@ export function apiBackend(socketPath: string, dialect: ApiDialect): DockerApi {
       }
       return {
         exit: finish(),
+        async running() {
+          const { status, value } = await own('GET', '/json', [200, 404]);
+          // An engine forgets an exec with its container, or some time after it ended.
+          return status !== 404 && field(value, 'Running') !== false;
+        },
         async resize({ rows, columns }) {
           await own('POST', `/resize?h=${rows}&w=${columns}`, [200, 201]);
         },

@@ -11,6 +11,7 @@ import { createConnection } from 'node:net';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { launcherPath as launcher } from '../branding.ts';
+import { endMarked } from '../run/exec.ts';
 import { runtimeCapabilities, runtimeMethods } from '../run/providers.ts';
 import { kinds as resourceKinds, marks as runtimeMarks, objectName } from '../run/store.ts';
 import { downRun, superviseRun } from '../run/supervisor.ts';
@@ -517,10 +518,14 @@ function containerSuite({ describe, it, before, after }: Harness, name: string, 
       await assert.rejects(engine.attach(made.container, { ...expected, labels: stale(expected.labels) },
         { signal, tty: false, env: [], argv: ['true'] }, write), mismatch);
       const left = new AbortController();
-      const leaving = await engine.attach(made.container, expected, { signal: left.signal, tty: false, env: [], argv: ['sleep', '5'] }, write);
+      const mark = randomUUID();
+      const leaving = await engine.attach(made.container, expected, { signal: left.signal, tty: false, env: ['SBX_EXEC_ID=' + mark], argv: ['sleep', '300'] }, write);
       const ended = assert.rejects(leaving.exit);
       left.abort();
       await ended;
+      assert.equal(await leaving.running(), true, 'an engine does not end a command that is left');
+      assert.equal(await endMarked(engine, made.container, expected, mark), true);
+      for (const limit = Date.now() + 5_000; await leaving.running();) assert.ok(Date.now() < limit, 'the command ends');
       assert.equal(required(await engine.inspect('container', made.container)).running, true, 'leaving a command does not stop the container');
       assert.deepEqual((await s.down(store, record.id, { engine })).issues, []);
     });

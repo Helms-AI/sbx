@@ -114,7 +114,12 @@ export interface AttachRequest {
   /** Leaves the command. The engine does not end it. */
   signal: AbortSignal;
 }
-export interface Attached { resize(size: TerminalSize): Promise<void>; exit: Promise<number> }
+export interface Attached {
+  resize(size: TerminalSize): Promise<void>;
+  exit: Promise<number>;
+  /** Whether the engine still runs the command. It answers after `exit` has settled, too. */
+  running(): Promise<boolean>;
+}
 export interface DockerApi {
   type: EngineName;
   close(): void;

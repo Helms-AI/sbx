@@ -1396,7 +1396,7 @@ ownership marks. `sbx trust review` lists an `exec` row for each service, with
 Closing `sbx` ends the command and never the service. Two limits apply:
 
 - A force-quit (`kill -9`) leaves no time to end the command. In a container it then runs until the run ends. A native one is yours to stop.
-- To end a command, a container needs `/bin/sh`, `tr` and `/proc`. Without them `sbx` reports `EXEC_ABANDONED`.
+- To end a command, a container needs `/bin/sh`, `tr` and `/proc`. Without them, or if the command cleared its environment, `sbx` reports `EXEC_ABANDONED`. A background process that cleared its environment can't be found at all.
 
 Docker, Podman and native services are supported. Kubernetes and plug-in engines
 are not.
