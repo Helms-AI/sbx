@@ -46,7 +46,7 @@ void test('a template is a private tree with limits and a lifetime for every eng
   // An engine without a block would run the machine with no limits and no warning.
   const engines = runtimeProviders.types().filter((type) => runtimeProviders.get(type).workloads === 'container');
   assert.deepEqual(Object.keys(options).sort(), engines.sort());
-  for (const engine of ['docker', 'podman']) assert.deepEqual(field(options, engine), { memory: '2g', cpus: 2, pidsLimit: 512 });
+  for (const engine of ['docker', 'podman', 'apple']) assert.deepEqual(field(options, engine), { memory: '2g', cpus: 2, pidsLimit: 512 });
   assert.deepEqual(field(field(options, 'kubernetes'), 'resources'),
     { requests: { cpu: '100m', memory: '64Mi' }, limits: { cpu: '2', memory: '2Gi' } });
 });

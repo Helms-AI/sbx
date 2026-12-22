@@ -239,7 +239,8 @@ export function providerRecords(bound: Record<Wire.Port, Recorded>,
   registry: Catalog<RuntimeFactory> = runtimeProviders): Wire.Records {
   return byPort(port => {
     const { name, type, options } = bound[port].instance;
-    return { instance: name, type, version: registry.get(type).version ?? null, options: { ...options } };
+    const { version = null, isolation } = registry.get(type);
+    return { instance: name, type, version, options: { ...options }, ...(isolation && { isolation }) };
   });
 }
 

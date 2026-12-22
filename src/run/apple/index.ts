@@ -96,6 +96,11 @@ export function appleBackend(options: Settings = {}, pin?: Pin, limits: Limits =
     return { machine, inner, own: { ...expected, id: inner } };
   };
   const outer = (machine: string, { id, ...rest }: Observation): Observation => ({ ...rest, id: `${machine}/${id}` });
+  // The engine knows only the ports inside its machine. The core compares the ones of this Mac, for as long as the run lives.
+  const forwarded = (published: Machine['published'], ports: unknown): unknown => (!Array.isArray(ports) ? ports : ports.map((item: unknown) => {
+    const port = published.get(`${String(field(item, 'PublicPort'))}/${String(field(item, 'Type'))}`);
+    return item && typeof item === 'object' && port !== undefined ? { ...item, IP: '127.0.0.1', PublicPort: port } : item;
+  }));
 
   async function variant(reference: string): Promise<Image | null> {
     // A tag beside a digest says nothing more, and Apple's command does not take both.
@@ -244,8 +249,10 @@ export function appleBackend(options: Settings = {}, pin?: Pin, limits: Limits =
     async inspect(kind, id) {
       if (kind === 'network') return network(id);
       const { machine, inner } = parseId(kind, id);
-      const found = await ask(machine, ({ engine }) => engine.inspect(kind, inner));
-      return found && outer(machine, found);
+      return ask(machine, async ({ engine, published }) => {
+        const found = await engine.inspect(kind, inner);
+        return found && outer(machine, { ...found, ...('ports' in found && { ports: forwarded(published, found.ports) }) });
+      });
     },
     async find(kind, labels: Marks) {
       if (!Object.keys(labels ?? {}).length) throw unexpected();

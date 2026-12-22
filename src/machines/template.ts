@@ -59,7 +59,7 @@ function overlayOf(image: string, withFiles: boolean): string {
         run: 'container', workload: { image }, argv: ['sh', '-c', idle],
         ...(withFiles && { mount: { path: filesFolder, target: '/files' } }),
         // An engine reads only its own block, so an engine without one would run with no limits.
-        engineOptions: { docker: limits, podman: limits, kubernetes: clusterLimits },
+        engineOptions: { docker: limits, podman: limits, apple: limits, kubernetes: clusterLimits },
       },
     },
   }) + '\n';

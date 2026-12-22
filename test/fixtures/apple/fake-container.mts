@@ -4,6 +4,7 @@
 // Faults a test can set: `service: 'stopped'`, `busyPorts: <n>` fails that many runs, `deadEngine: true` never links the
 // socket, `tamper: true` saves another image than the one asked for, `failRun: true` makes a machine and then fails.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 
 export interface Machine { labels: Record<string, string>; state: string; ports: string[]; socket: string; network: string; argv: string[] }
@@ -13,7 +14,7 @@ export interface State {
   machines: Record<string, Machine>;
   images: Record<string, { index: string; arm64?: string }>;
   engine: string; version: string; service: string; appRoot: string;
-  busyPorts?: number; deadEngine?: boolean; tamper?: boolean; failRun?: boolean; garbage?: boolean;
+  busyPorts?: number; pullFails?: string; wide?: boolean; deadEngine?: boolean; tamper?: boolean; failRun?: boolean; garbage?: boolean;
 }
 const file = 'STATE_FILE';
 const state = JSON.parse(readFileSync(file, 'utf8')) as State;
@@ -35,6 +36,7 @@ const verb = argv[0] === 'image' || argv[0] === 'network' || argv[0] === 'system
 if (verb === 'system status') {
   print({ status: state.service, server: { version: state.version }, paths: { appRoot: state.appRoot, installRoot: '/usr/local/' } });
 } else if (verb === 'network create') {
+  if (last.length > 63) fail('invalid network name: ' + last);
   if (state.networks[last]) fail(`network ${last} already exists`);
   state.networks[last] = { labels: labels(), created: new Date(Object.keys(state.networks).length * 1000).toISOString() };
   save();
@@ -50,10 +52,12 @@ if (verb === 'system status') {
 } else if (verb === 'run') {
   const [name = ''] = values('--name');
   const [socket = ''] = (values('--publish-socket')[0] ?? '').split(':');
+  if (name.length > 63) fail(`container ID ${name} is not a valid container ID`);
   if (state.machines[name]) fail(`container ${name} already exists`);
   state.machines[name] = { labels: labels(), state: 'running', ports: values('--publish'), socket, network: values('--network')[0] ?? '', argv };
   const busy = state.busyPorts ?? 0;
-  if (busy) { state.busyPorts = busy - 1; state.machines[name].state = 'stopped'; }
+  // The real command leaves no machine behind when a port is taken.
+  if (busy) { state.busyPorts = busy - 1; Reflect.deleteProperty(state.machines, name); }
   save();
   if (busy) fail('bind(descriptor:ptr:bytes:): Address already in use (errno: 48)');
   if (state.failRun) fail('the virtual machine could not be started');
@@ -66,7 +70,7 @@ if (verb === 'system status') {
     publishedSockets: [{ hostPath: found.socket, containerPath: '/var/run/docker.sock' }],
     publishedPorts: found.ports.map((item) => {
       const [, hostAddress, hostPort, containerPort, proto] = /^(.+):(\d+):(\d+)\/(tcp|udp)$/.exec(item) ?? [];
-      return { hostAddress, hostPort: Number(hostPort), containerPort: Number(containerPort), proto, count: 1 };
+      return { hostAddress: state.wide ? '0.0.0.0' : hostAddress, hostPort: Number(hostPort), containerPort: Number(containerPort), proto, count: 1 };
     }),
   } }]);
 } else if (verb === 'delete') {
@@ -83,11 +87,23 @@ if (verb === 'system status') {
   print([{ id: found.index, configuration: { name }, variants: [other,
     ...(found.arm64 ? [{ digest: found.arm64, platform: { os: 'linux', architecture: 'arm64', variant: 'v8' } }] : [])] }]);
 } else if (verb === 'image pull') {
+  if (state.pullFails) fail(state.pullFails);
   if (last.endsWith('0'.repeat(64))) fail('notFound: manifest unknown');
   state.images[last] = { index: last.split('@')[1] ?? '', arm64: 'sha256:' + 'e'.repeat(64) };
   save();
 } else if (verb === 'image save') {
   const [output] = values('--output');
   assert.ok(output);
-  writeFileSync(output, JSON.stringify({ image: state.tamper ? 'sha256:' + 'f'.repeat(64) : state.images[last]?.arm64 }));
+  // The archive names a new index, and the index names the one variant that was saved.
+  const variant = state.tamper ? 'sha256:' + 'f'.repeat(64) : state.images[last]?.arm64;
+  const index = JSON.stringify({ manifests: [{ digest: variant }] });
+  const id = createHash('sha256').update(index).digest('hex');
+  const entry = (name: string, text: string) => {
+    const header = Buffer.alloc(512);
+    header.write('./' + name, 0);
+    header.write(text.length.toString(8).padStart(11, '0'), 124);
+    return Buffer.concat([header, Buffer.from(text.padEnd(Math.ceil(text.length / 512) * 512, '\0'))]);
+  };
+  writeFileSync(output, Buffer.concat([entry('oci-layout', '{}'), entry('blobs/sha256/' + id, index),
+    entry('index.json', JSON.stringify({ manifests: [{ digest: 'sha256:' + id }] })), Buffer.alloc(1024)]));
 } else fail('unknown command ' + argv.join(' '));

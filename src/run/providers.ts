@@ -15,6 +15,7 @@ import { dockerBackend } from './docker.ts';
 import { podmanBackend, podmanEngineOptions } from './podman.ts';
 import { kubernetesBackend, kubernetesCapabilities, kubernetesEngineOptions, kubernetesSettings } from './kubernetes/index.ts';
 import { appleBackend, appleCapabilities, appleEngineOptions, appleSettings } from './apple/index.ts';
+import { engineImage } from './apple/intents.ts';
 import { processAdapter } from './processes.ts';
 
 /**
@@ -105,6 +106,7 @@ runtimeProviders.register({
   locations: ['container'],
   executables: ['container'],
   engineOptions: appleEngineOptions,
+  isolation: { mode: 'shared-vm', engineImage },
   open: (settings, { executables } = {}) => ({
     capabilities: () => [...appleCapabilities], ...appleBackend(settings, executables?.['container']),
   }),

@@ -31,5 +31,6 @@ export interface RuntimeFactory {
   locations?: readonly string[];
   settings?: object;
   engineOptions?: object;
+  isolation?: import('../wiring/bindings.ts').VirtualMachines;
   open(options?: Settings, pins?: {executables?: import('../wiring/bindings.ts').Pins}): Runtime | import('../run/providers.ts').ContainerRuntime | import('../run/providers.ts').ProcessRuntime;
 }

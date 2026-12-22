@@ -16,6 +16,7 @@ interface Snapshot {
 }
 
 interface RunRecord extends Snapshot {
+  readonly providers?: { readonly runtime?: { readonly isolation?: { readonly mode: string } } };
   readonly summary?: object;
 }
 
@@ -23,6 +24,8 @@ export interface PublicRun extends Snapshot {
   readonly reason?: string;
   readonly listeners?: unknown;
   readonly endpoints?: unknown;
+  /** How the containers share virtual machines, on an engine that has them. */
+  readonly isolation?: string;
 }
 
 export interface RunListing {
@@ -48,7 +51,8 @@ function fresh(summary: object | undefined, now: number): boolean {
 
 export function publicRun(record: RunRecord, now: number): PublicRun {
   const { id, generation, revision, status, tree, createdAt, expiresAt, summary } = record;
-  const identity = { id, generation, revision, tree, createdAt, expiresAt };
+  const isolation = record.providers?.runtime?.isolation?.mode;
+  const identity = { id, generation, revision, tree, createdAt, expiresAt, ...(isolation && { isolation }) };
   const result = { ...summary, ...identity, status };
   if ((status === 'ready' || status === 'degraded') &&
       (!fresh(summary, now) || (expiresAt !== null && now >= expiresAt))) {
