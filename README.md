@@ -135,7 +135,7 @@ mkdir "$scratch/home" "$scratch/prefix"
 HOME="$scratch/home" npm install --offline --ignore-scripts --no-audit --no-fund \
   --global=false --no-save --no-package-lock --prefix "$scratch/prefix" \
   --cache "$scratch/cache" --userconfig "$scratch/user.npmrc" \
-  --globalconfig "$scratch/global.npmrc" "$release_dir/ryanhelms-sbx-0.1.0.tgz"
+  --globalconfig "$scratch/global.npmrc" "$release_dir/ryanhelms-sbx-0.2.0-alpha.1.tgz"
 "$scratch/prefix/node_modules/.bin/sbx" --help
 ```
 
@@ -148,12 +148,21 @@ npm install -g ./ryanhelms-sbx-0.1.0.tgz
 npm install -g https://github.com/Helms-AI/sbx/releases/download/v0.1.0/ryanhelms-sbx-0.1.0.tgz
 ```
 
+These commands install the latest full release. This README also covers commands
+that so far ship only in the `0.2.0-alpha.1` pre-release: `watch --all`,
+`capabilities`, `up --ttl`, `up --detach`, `extend`, `logs --follow` and `exec`.
+To try them, install the pre-release instead:
+
+```sh
+npm install -g https://github.com/Helms-AI/sbx/releases/download/v0.2.0-alpha.1/ryanhelms-sbx-0.2.0-alpha.1.tgz
+```
+
 `@ryanhelms/sbx` is not on an npm registry, so `npm install @ryanhelms/sbx`
 does not work. See [Packaging](#packaging).
 
 ### Settings compatibility across releases
 
-Alpha.0 through alpha.3 and 0.1.0 read `sbx.config/v1alpha1`. Alpha.0 rejects the
+Alpha.0 through alpha.3, 0.1.0 and 0.2.0-alpha.1 read `sbx.config/v1alpha1`. Alpha.0 rejects the
 `spi`, `ai.default` and `ai.harnesses` fields with `INVALID_SETTINGS`.
 If the checkout accepts a config that the installed command rejects, check
 which executable your shell selects with `command -v sbx`. Alpha.0 predates
@@ -161,12 +170,12 @@ the version flag. For a managed installation, run the following from this
 checkout to upgrade the shim and check the installed command.
 
 ```sh
-node scripts/ensure-sbx.mts --expected-version 0.1.0 --no-shell-rc
+node scripts/ensure-sbx.mts --expected-version 0.2.0-alpha.1 --no-shell-rc
 sbx --version
 sbx providers ls
 ```
 
-For an npm installation, use the 0.1.0 tarball above. Alpha.1 and later releases
+For an npm installation, use a tarball above. Alpha.1 and later releases
 accept these settings without editing the config. Alpha.2 introduced persistent
 Docker volumes and the zero-port Docker startup fix.
 
@@ -351,8 +360,8 @@ lists them under `providers`, with the instance this machine resolved:
 
 ```json
 "providers": {
-  "runtime": { "type": "docker", "version": "0.1.0", "instance": "docker-local" },
-  "processes": { "type": "native", "version": "0.1.0", "instance": "native" }
+  "runtime": { "type": "docker", "version": "0.2.0-alpha.1", "instance": "docker-local" },
+  "processes": { "type": "native", "version": "0.2.0-alpha.1", "instance": "native" }
 }
 ```
 
