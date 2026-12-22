@@ -1140,6 +1140,7 @@ operator prompts also go to stderr. `sbx --help` prints the usage, and
 | `up [--grant-store] [--run-store] [--tree] [--compose] [--config] [--profile] [--docker-socket] [--seed <number>]` | Checks the grant, starts the run and supervises it in the foreground. | `sbx up --tree "$checkout" --seed 42` |
 | `ls [--run-store] [--tree \| --all]` | Lists the runs of a tree, or of the whole store. | `sbx ls --all` |
 | `status [<run-id>] [--run-store] [--tree] [--watch]` | Prints the stored and the live summary of a run. `--watch` prints its events as JSON lines. | `sbx status --watch --tree "$checkout"` |
+| `watch [--run-store] [--tree \| --all] [--since <cursor>] [--heartbeat <seconds>]` | Follows every run of a tree or store on one stream of JSON lines. | `sbx watch --all` |
 | `check [<run-id>] [--run-store] [--tree]` | Runs the approved checks of a live run. | `sbx check --tree "$checkout"` |
 | `logins [<run-id>] [--run-store] [--tree]` | Prints the test logins of a live run. | `sbx logins --tree "$checkout"` |
 | `logs <run-id> [--run-store] [--tree]` | Prints the run log, at most 128 KiB. | `sbx logs "$run_id" --tree "$checkout"` |
@@ -1155,24 +1156,27 @@ operator prompts also go to stderr. `sbx --help` prints the usage, and
 | `plugin ls [--plugin-store]` | Lists installed plug-ins and whether each passed its test. | `sbx plugin ls` |
 | `plugin remove <name> [--plugin-store]` | Removes a plug-in and its test record. | `sbx plugin remove procfile-reader` |
 | `plugin test <name> [--plugin-store]` | Runs the protocol and conformance checks. A pass makes the plug-in selectable. | `sbx plugin test procfile-reader` |
+| `capabilities` | Lists the commands, features, runtimes and schema versions of the installed sbx. | `sbx capabilities` |
 
 | Flag | Commands | Meaning |
 | --- | --- | --- |
-| `--tree <directory>` | All but `plugin` | The exact root. Defaults to the current directory. |
+| `--tree <directory>` | All but `plugin` and `capabilities` | The exact root. Defaults to the current directory. |
 | `--compose <file>` | `inventory`, `doctor`, `validate`, `plan`, `init`, `trust`, `up` | Chooses one Compose file in the tree. `init --detect` and `trust revoke` do not take it. Naming a Compose source in the overlay as well fails with `INVALID_ARGUMENT`. |
 | `--config <file>` | `doctor`, `validate`, `plan`, `init`, `trust`, `up`, `config render` | Selects the overlay. A relative path resolves against the tree. |
 | `--profile <name>` | `doctor`, `validate`, `plan`, `init`, `trust`, `up`, `providers`, `config explain` | Selects an overlay profile and `profiles.<name>.bindings` in settings. |
 | `--input <name=value>` | `doctor`, `validate`, `plan`, `trust` except `revoke`, `up` | Repeatable. Binds a declared typed input within its approved `values` domain. |
 | `--docker-socket <path>` | `doctor`, `init --detect`, `up`, `down`, `gc`, `providers`, `config explain` | An absolute path to a local Docker socket. It is the flag layer of the runtime binding. It always means Docker. |
 | `--grant-store <directory>` | `trust`, `up` | The grant store. Defaults to `~/.sbx-grants`. |
-| `--run-store <directory>` | `up`, `ls`, `status`, `check`, `logins`, `logs`, `down`, `gc` | The run store. Defaults to `~/.sbx-runs`. |
+| `--run-store <directory>` | `up`, `ls`, `status`, `watch`, `check`, `logins`, `logs`, `down`, `gc` | The run store. Defaults to `~/.sbx-runs`. |
 | `--plugin-store <directory>` | `plugin`, `doctor`, `validate`, `plan`, `init`, `trust` except `revoke`, `up`, `down`, `gc`, `recipes`, `providers`, `config explain` | The plug-in store. Defaults to `~/.config/sbx/plugins`. |
 | `--linked-root <directory>`, `--exec-dir <directory>` | `trust review`, `trust enroll` | Repeatable. Worktree roots and trusted executable directories of the grant. |
 | `--seed <number>` | `up` | A safe integer that replaces the seed number of every seed job for this run. |
 | `--explain` | `plan` | Adds the reason for each outcome. |
 | `--write` | `init` | Creates the overlay file. It never replaces a file. |
 | `--detect`, `--app <directory>`, `--env-templates`, `--suggest`, `--suggest-file <pattern>` | `init`, `detect` | See [Detection](#detection). `--suggest-file` needs `--suggest`. With `--detect`, `init` takes no `--config`, `--compose` or `--plugin-store`. |
-| `--all` | `ls` | Lists the whole store. Not with `--tree`. |
+| `--all` | `ls`, `watch` | Selects the whole store. Not with `--tree`. |
+| `--since <cursor>` | `watch` | Resumes after the line that carried the cursor. |
+| `--heartbeat <seconds>` | `watch` | Seconds of silence before a `heartbeat` line, from 1 to 3600. Defaults to 15. |
 | `--watch` | `status` | Follows the run's events. |
 | `--apply` | `gc` | Cleans up the listed runs. |
 | `--help`, `-h`, `--json` | Every command | `--json` is accepted everywhere and changes only the help output. |
@@ -1310,6 +1314,41 @@ only as a private regular file owned by your account and never follows a
 link. It reads no further than the 256 KiB limit and prints the `truncated`
 line when there is one. A run that never reaches a final state keeps the
 watch open until Ctrl-C.
+
+### `watch`
+
+`sbx watch --all` follows every run in the store from one process. Each line is
+one JSON object with `version`, `sequence`, `at`, `cursor` and `type`.
+
+| `type` | Meaning |
+| --- | --- |
+| `snapshot` | Always the first line. `runs` holds the current state of every selected run. `resumed` says whether `--since` was used. |
+| `run` | One run changed: its status, expiry, links, workloads or cleanup. `run` replaces what you held for that ID. |
+| `event` | One entry of a run's event file, as `status --watch` prints it. It is history and never changes the state. |
+| `gap` | Something can't be replayed. `run` names the run and `reason` says why. |
+| `heartbeat` | Nothing changed for a while. |
+
+`sequence` rises by one on each line, so a missing number means a lost line. To
+resume, pass the `cursor` of the last line you handled to `--since`. The stream
+sends a new snapshot and then the events you missed, and `sequence` continues.
+A cursor from another store fails with `WATCH_CURSOR`.
+
+The `gap` reasons are `EVENTS_TRUNCATED` (the event file reached 256 KiB),
+`EVENTS_RESET` or `EVENTS_INVALID` (the file was replaced or is not private),
+`RUN_MISSING`, `RUN_REPLACED` and `RUN_RECORD_INVALID`. After a gap, trust the
+state in `snapshot` and `run` lines.
+
+A run with `cleanup.pending` still has resources or processes to remove. The
+stream carries no environment values, passwords, log paths, process IDs or
+container IDs. It reads the journals only, so it never waits on a supervisor.
+With the default store, it also waits for the first run to create the store. It
+ends on Ctrl-C, or at the next line after its reader goes away.
+
+### `capabilities`
+
+`sbx capabilities` prints what the installed version supports, without reading
+a checkout, a store or an engine. `features` maps each feature a client may
+depend on to the version of its contract. Check it before you use a feature.
 
 ### `down` and `gc`
 
@@ -2082,7 +2121,7 @@ SHA-256.
 
 Non-interactive inspection commands (`plan`, `validate`, `detect`, `inventory`,
 `doctor`, `init`, `ls`, `status` without `--watch`, `check`, `logs`, `down`,
-`gc`, `recipes`, `providers`, `config`, `plugin`, `spi status`, and `--help`)
+`gc`, `recipes`, `providers`, `config`, `plugin`, `spi status`, `capabilities`, and `--help`)
 can filter or enrich their output through an AI harness while preserving the
 exact output schema of the command:
 
@@ -2096,7 +2135,7 @@ sbx doctor --acp --harness-or-first-available=claude,codex,antigravity \
 
 - **Exact schema contract:** The AI receives `{ request, originalResponse, responseSchema, instruction }` with no tools, filesystem access, or terminal. Its reply is validated with Ajv against the command's output schema before printing (`--help` returns a plain string without `--json`, and `{ version: 1, usage }` with `--json`). The command's deterministic exit code (`0` or `1`) is preserved.
 - **Ordered failover (`--harness-or-first-available`):** Tries each listed harness in exact user-given order until one is available and returns a schema-valid response. If none succeed, sbx exits `2` and lists every tried harness and failure code under `error.attempts`.
-- **Forbidden commands:** `--acp` is rejected (`INVALID_ARGUMENT`, exit `2`) on `up`, `trust`, `logins`, `status --watch`, and `spi context-provider`.
+- **Forbidden commands:** `--acp` is rejected (`INVALID_ARGUMENT`, exit `2`) on `up`, `trust`, `logins`, `watch`, `status --watch`, and `spi context-provider`.
 
 ### Harness SPI integrations
 
@@ -2967,6 +3006,7 @@ the `reason` of a state change.
 | `BUILD_FAILED`, `BUILD_PENDING`, `BUILD_RESTORE_PENDING` | A build failed, is running, or left a backup to restore. |
 | `BUILD_BUSY`, `BUILD_LOCK` | Another supervisor is building in this checkout, or the build lock directory is not private. |
 | `BUILD_OUTPUT_MISSING`, `BUILD_OUTPUT_PATH` | A build did not produce a declared output, or an output holds Git metadata or a dotenv file. |
+| `WATCH_CURSOR` | The `--since` cursor is invalid or belongs to another run store. |
 | `WATCH_PATH`, `WATCH_LIMIT` | A build or watch path is not a regular file or directory or moved, or holds more than 8,192 entries. |
 | `FIXTURE_EXPORT` | A workload did not publish its declared fixture outputs with the right types. |
 | `TLS_CONFIG`, `TLS_PROVIDER`, `TLS_IDENTITY` | The certificate files can't be loaded, the certificate provider failed, or the certificate does not verify for the listener and CA. |

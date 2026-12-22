@@ -9,7 +9,7 @@ import { asEngine, asProcesses } from '../wiring/index.ts';
 
 type PlannedIntent = Awaited<ReturnType<NonNullable<Engine>['plan']>>[number];
 interface RunValues extends Pick<Values, 'tree' | 'config' | 'compose' | 'input' | 'profile' | 'apply' | 'all' | 'watch' |
-  'plugin-store' | 'run-store' | 'grant-store' | 'docker-socket'> { seed?: number }
+  'plugin-store' | 'since' | 'heartbeat' | 'run-store' | 'grant-store' | 'docker-socket'> { seed?: number }
 interface Selection { store: string; tree?: string; all?: boolean; id?: string }
 type Cleanup = Report | (Resolution & {version: 1});
 type Stopped = Pick<RunRecord, 'id' | 'generation' | 'status'> & {
@@ -28,6 +28,7 @@ import { readRunLogins } from './logins.ts';
 import { readRunLog } from './logs.ts';
 import { listRuns, runWorkloads } from './runtime.ts';
 import { readRunStatus, watchRunEvents } from './status.ts';
+import { watchRuns } from './watch.ts';
 import { collectRuns, downRun } from './supervisor.ts';
 import { runVersion, scopedTree } from './store.ts';
 
@@ -44,9 +45,32 @@ async function beforeFirstRun(command: string, values: RunValues): Promise<RunLi
   throw new DiscoveryError('RUN_NOT_FOUND', 'No run has been recorded yet.');
 }
 
+// A stream ends on Ctrl-C, or once its reader has gone away.
+async function untilInterrupted(stream: (signal: AbortSignal) => Promise<void>): Promise<void> {
+  const stop = new AbortController();
+  const cancel = () => stop.abort();
+  process.on('SIGINT', cancel);
+  process.on('SIGTERM', cancel);
+  process.stdout.on('error', cancel);
+  try {
+    await stream(stop.signal);
+  } finally {
+    process.off('SIGINT', cancel);
+    process.off('SIGTERM', cancel);
+    process.stdout.off('error', cancel);
+  }
+}
+
 export async function runCommand(command: string, values: RunValues, id: string | undefined, launcher: CommandInput['launcher'],
   onReady: CommandInput['print'], write: CommandInput['out']): Promise<Result> {
   const options = { store: values['run-store'] ?? defaultRunStore(), ...(values.tree !== undefined && {tree: values.tree}), ...(values.all !== undefined && {all: values.all}), ...(id !== undefined && {id}) };
+  if (command === 'watch') {
+    await untilInterrupted((signal) => watchRuns({
+      ...options, signal, write, mayBeAbsent: values['run-store'] === undefined, ...(values.since !== undefined && { since: values.since }),
+      ...(values.heartbeat !== undefined && { heartbeatMs: Number(values.heartbeat) * 1_000 }),
+    }));
+    return;
+  }
   if (command !== 'up' && values['run-store'] === undefined && await absent(options.store)) {
     return beforeFirstRun(command, values);
   }
@@ -59,15 +83,8 @@ export async function runCommand(command: string, values: RunValues, id: string 
   if (command === 'check') return checkRun(options);
   if (command === 'status') {
     if (!values.watch) return readRunStatus(options);
-    const stop = new AbortController();
-    const cancel = () => stop.abort();
-    process.on('SIGINT', cancel);
-    try {
-      await watchRunEvents({ ...options, signal: stop.signal, write });
-      return;
-    } finally {
-      process.off('SIGINT', cancel);
-    }
+    await untilInterrupted((signal) => watchRunEvents({ ...options, signal, write }));
+    return;
   }
 
   const flags = engineFlags(values);
