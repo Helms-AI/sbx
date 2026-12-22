@@ -15,7 +15,7 @@ void test('capabilities lists what this version supports without reading a check
   const manifest = json(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
   assert.deepEqual([field(result, 'version'), field(result, 'packageVersion')], [1, field(manifest, 'version')]);
   assert.deepEqual(listField(result, 'commands'), commands.list().map(({ type }) => type));
-  assert.deepEqual(objectField(result, 'features'), { watch: 1, detach: 1, lifetime: 1, logs: 1, exec: 1, usage: 1 });
+  assert.deepEqual(objectField(result, 'features'), { watch: 1, detach: 1, lifetime: 1, logs: 1, exec: 1, usage: 1, imagePull: 1 });
   assert.deepEqual(listField(result, 'runtimes').map((row) => field(row, 'type')), ['docker', 'kubernetes', 'native', 'podman']);
 });
 

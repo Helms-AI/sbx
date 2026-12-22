@@ -156,6 +156,7 @@ function replacing<T extends object>(runtime: T, overrides: Partial<T>) {
  * @param {object} [options.engineOptions] Engine options this provider accepts for a workload. With them the
  *   suite also starts a workload that carries them.
  * @param {boolean} [options.streams] Whether the engine must stream output.
+ * @param {string} [options.pullable] A small public image by digest that the engine does not hold yet. The suite leaves it there.
  * @param {boolean} [options.measures] Whether the engine must measure every value of a container. Its machine must have memory accounting.
  * @param {object[]} [options.unsafeOptions] Engine options this provider must refuse, one sample for each rule
  *   its schema keeps: a privilege, a host namespace, a host path, a device, a wider publication, a label.
@@ -183,7 +184,7 @@ export function shape(runtime: Pick<Engine, 'type' | 'capabilities'>, workloads:
 }
 
 function containerSuite({ describe, it, before, after }: Harness, name: string, {
-  open, image = 'busybox:1.37', listener, skip = false, timeout = 60_000, engineOptions, unsafeOptions = [], streams = false, measures = false,
+  open, image = 'busybox:1.37', listener, skip = false, timeout = 60_000, engineOptions, unsafeOptions = [], streams = false, measures = false, pullable,
   command = ['sh', '-c', 'trap "exit 0" TERM; while :; do sleep 1; done'],
 }: ContainerOptions) {
   describe(`runtime conformance: ${name}`, { skip, timeout }, () => {
@@ -510,6 +511,7 @@ function containerSuite({ describe, it, before, after }: Harness, name: string, 
         const { memoryBytes, networkReceivedBytes, networkSentBytes, processes } = after;
         for (const value of [memoryBytes, networkReceivedBytes, networkSentBytes, processes]) assert.equal(typeof value, 'number', JSON.stringify(after));
         assert.equal(after.memoryLimitBytes, 'none', JSON.stringify(after));
+        t.diagnostic?.('usage ' + JSON.stringify(after));
         const limited = await s.begin(store, { engine },
           ({ run }) => launch(run, engine, { start: true, argv: ['sleep', '60'], engineOptions: { memory: '64m' } }));
         const usage = required(await engine.usage(limited.result.container, expectedFor(limited.record, limited.result.container)));
@@ -524,6 +526,21 @@ function containerSuite({ describe, it, before, after }: Harness, name: string, 
       for (const limit = Date.now() + 15_000; required(await engine.inspect('container', made.container)).running;) assert.ok(Date.now() < limit, 'the container stops');
       assert.equal(await engine.usage(made.container, expected), null);
       assert.deepEqual((await s.down(store, record.id, { engine })).issues, []);
+    });
+
+    if (pullable) it('pulls one exact image, and nothing at a digest the registry does not hold', async (t) => {
+      const engine = await use(t);
+      assert.ok(engine.pull, 'the runtime can pull images');
+      const [name = '', digest = ''] = pullable.split('@');
+      const signal = AbortSignal.timeout(60_000);
+      await assert.rejects(engine.image(pullable), { code: 'IMAGE_NOT_LOCAL' }, 'the image must not be on the engine yet');
+      await assert.rejects(engine.pull({ name, digest: 'sha256:' + '0'.repeat(64) }, { signal }, () => {}), { code: 'IMAGE_PULL_FAILED' });
+      const seen: unknown[] = [];
+      await engine.pull({ name, digest }, { signal }, (progress) => { seen.push(progress); });
+      assert.ok(seen.length > 0, 'the engine reports progress');
+      // Every spelling of the approved reference that `up` may look up names the same image.
+      const { id } = await engine.image(pullable);
+      assert.equal((await engine.image(`${name}:latest@${digest}`)).id, id);
     });
 
     if (streams) it('attaches a command to a container with its input, a terminal and its exit code', async (t) => {

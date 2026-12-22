@@ -119,7 +119,7 @@ const shared: ParseArgsOptionsConfig = {
   prompt: text,
 };
 const sharedNames = new Set(['json', 'acp', 'harness', 'harness-or-first-available', 'prompt']);
-const acpDisallowedTypes = new Set(['up', 'trust', 'logins', 'watch', 'exec']);
+const acpDisallowedTypes = new Set(['up', 'trust', 'logins', 'watch', 'exec', 'image']);
 
 function validAcpFlags<Printed, Result>(command: Command<CommandInput<Printed>, Result> | null, values: Values, positionals: readonly string[]): boolean {
   const hasAcp = values.acp === true;

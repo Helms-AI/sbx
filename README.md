@@ -50,6 +50,7 @@ and the reference.
   - [Lifetimes and background runs](#lifetimes-and-background-runs)
   - [`status`](#status)
   - [`exec`](#exec)
+  - [`image pull`](#image-pull)
   - [`logs --follow`](#logs---follow)
   - [`down` and `gc`](#down-and-gc)
   - [`recipes`, `providers`, `config`, `detect` and `plugin`](#recipes-providers-config-detect-and-plugin)
@@ -104,7 +105,7 @@ and the reference.
 | Node.js | 24.x. `doctor` reports `NODE_UNSUPPORTED` for another version. |
 | Operating system | macOS or Linux. Native workloads and the stores need POSIX process groups, ownership and permissions. Windows is not supported. |
 | A container engine | Only for container workloads: Docker Engine 28 or newer on Linux, Docker Desktop with Engine 28 or newer on macOS, Podman 6.2 or newer on Linux, or a local Kubernetes cluster. See [Engines](#engines). |
-| Images | Already on the engine. The built-in image source never pulls and never builds. |
+| Images | Already on the engine. A run never pulls. [`image pull`](#image-pull) gets one approved image. |
 | Optional tools | `cue`, `jsonnet` or `pkl` for a [frontend](#writing-the-overlay-in-cue-jsonnet-or-pkl). `kubectl` for Kubernetes. An Agent Client Protocol agent for `--suggest`. |
 
 ### Build and install the tarball
@@ -151,7 +152,7 @@ npm install -g https://github.com/Helms-AI/sbx/releases/download/v0.1.0/ryanhelm
 These commands install the latest full release. This README also covers commands
 that so far ship only in the `0.2.0-alpha.1` pre-release: `watch --all`,
 `capabilities`, `up --ttl`, `up --detach`, `extend`, `logs --follow` and `exec`.
-`watch --usage` is not in a release yet.
+`watch --usage` and `image pull` are not in a release yet.
 To try them, install the pre-release instead:
 
 ```sh
@@ -1158,6 +1159,7 @@ operator prompts also go to stderr. `sbx --help` prints the usage, and
 | `check [<run-id>] [--run-store] [--tree]` | Runs the approved checks of a live run. | `sbx check --tree "$checkout"` |
 | `logins [<run-id>] [--run-store] [--tree]` | Prints the test logins of a live run. | `sbx logins --tree "$checkout"` |
 | `exec <run-id> --workload <id> [--interactive] [--tty] [--shell] [--cwd <path>] [--run-store] [--tree] [-- <command>...]` | Runs a command, or opens a shell, in a running service. | `sbx exec "$run_id" --workload web --shell --tree "$checkout"` |
+| `image pull <repository>@sha256:<digest> [plan flags] [--grant-store] [--docker-socket]` | Pulls one image that the approval names by digest. Prints JSON lines. | `sbx image pull "$image"` |
 | `logs <run-id> [--run-store] [--tree]` | Prints the start of the run log, at most 128 KiB. | `sbx logs "$run_id" --tree "$checkout"` |
 | `logs <run-id> --follow [--workload <id>] [--since <cursor>] [--run-store] [--tree]` | Prints the kept output of each workload as JSON lines, then new output as it arrives. | `sbx logs "$run_id" --follow --tree "$checkout"` |
 | `down [<run-id>] [--run-store] [--tree] [--docker-socket]` | Stops a run and cleans it up from its journal. | `sbx down --tree "$checkout"` |
@@ -1412,6 +1414,38 @@ Closing `sbx` ends the command and never the service. Two limits apply:
 Docker, Podman and native services are supported. Kubernetes and plug-in engines
 are not.
 
+
+### `image pull`
+
+`sbx up` never pulls. To get an image first, pin its digest in the plan, approve
+the plan, then pull that exact reference:
+
+```sh
+sbx image pull docker.io/library/busybox@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+```
+
+It prints JSON lines. The last line of a pull that worked is the result:
+
+```json
+{"version":1,"type":"progress","reference":"…","layers":3,"layersDownloaded":1,"downloadedBytes":5242880,"totalBytes":20971520}
+{"version":1,"type":"result","reference":"…","digest":"sha256:…","id":"sha256:…","pulled":true}
+```
+
+- **Only approved digests.** The reference must match the plan character for
+  character. Anything else stops with `TRUST_IMAGE` before sbx contacts the
+  engine. A tag alone stops with `IMAGE_REFERENCE`, even when it is approved.
+- **`--profile`** selects which profile's images count, as it does for `up`.
+- **`pulled`** is `false` when the engine already held the image. sbx then
+  contacts no registry. If the workload sets a `platform`, sbx always asks for it.
+- **`totalBytes`** covers the layers whose size is known so far, so it can grow. It
+  is `null` before the first.
+- **Public images only.** sbx sends no registry credentials. Pull a private image
+  with the engine's own command.
+- **Docker and Podman only.** Kubernetes and plug-in engines stop with
+  `PROVIDER_CAPABILITY`.
+- **The image stays.** It belongs to no run, so `down` and `gc` leave it on the
+  engine.
+
 ### `logs --follow`
 
 `sbx logs "$run_id" --follow` prints one JSON object per line with `version`,
@@ -1576,7 +1610,8 @@ overlay runs on each container engine. Only the settings change.
 Rules that hold on every engine:
 
 - Engines are local only. See [The safety model](#the-safety-model).
-- Images must already be on the engine. sbx pulls and builds nothing itself.
+- Images must already be on the engine. A run pulls and builds nothing itself.
+  [`image pull`](#image-pull) gets one approved image first.
 - Every object is created from a journaled intent and removed by exact ID and
   ownership marks.
 - A changed engine identity stops cleanup with `ENGINE_CHANGED`.
@@ -1693,7 +1728,7 @@ tested cluster tool. k3d, minikube and Docker Desktop may work and are untested.
 `providers test` names the tool it found.
 
 Set up a kind cluster and load the images the plan uses. sbx never pulls or
-loads an image itself:
+loads an image on a cluster:
 
 ```sh
 kind create cluster --name sbx
@@ -2926,8 +2961,8 @@ launcher, policy, and engine.
   and environment. It does not confine what they can read or reach.
 - **Approval holds against mistakes, not hostile code.** See
   [The safety model](#the-safety-model).
-- **Images are never pulled or built by a built-in source.** They must already
-  be on the engine. A plan with a `build` is reviewed and then refused at run.
+- **A run never pulls or builds with a built-in source.** Its images must already
+  be on the engine. [`image pull`](#image-pull) gets one approved public image. A plan with a `build` is reviewed and then refused at run.
   Only an [image plug-in](#image-sources) can pull or build.
 - **The buildpack reference plug-in is untested against a real builder.** It
   was run with a fake builder only, not with `pack` or Railpack.
@@ -3061,7 +3096,7 @@ prints as `{"version": 1, "error": {"code", "message", "location"}}` on stderr.
 | `INVALID_FILE`, `PATH_OUTSIDE_TREE` | The shared repo file is a link. |
 | `SETTING_NOT_FOUND` | `config explain` was given a setting that doesn't exist. |
 | `ENGINE_SOCKET` | A socket path that is not absolute. |
-| `ENGINE_SOCKET_REQUIRED` | `doctor`, `providers test` or the machine scan: the bound engine has no location yet. |
+| `ENGINE_SOCKET_REQUIRED` | `doctor`, `providers test`, `image pull` or the machine scan: the bound engine has no location yet. |
 | `NODE_UNSUPPORTED`, `NATIVE_PLATFORM_UNSUPPORTED` | `doctor` prerequisites: Node.js is not 24.x, or the platform is not macOS or Linux. |
 
 Each settings error carries the file, line and column of the field to fix.
@@ -3200,8 +3235,11 @@ the `reason` of a state change.
 | `ENGINE_OPTIONS` | The engine refused an engine option at run time. |
 | `ENGINE_EXEC_START` | Docker could not start a command inside a container. A seeder reads it as a missing client program. |
 | `ENGINE_KUBECTL` | `kubectl` is missing, can't run or differs from the pinned program. |
-| `IMAGE_NOT_LOCAL` | The engine, or a cluster node, does not hold the image. |
-| `IMAGE_UNVERIFIED` | An image plug-in named an ID that the engine does not hold. |
+| `IMAGE_NOT_LOCAL` | The engine, or a cluster node, does not hold the image. Get it with the engine's own command, or with [`image pull`](#image-pull) if the plan pins its digest. |
+| `IMAGE_REFERENCE` | `image pull` needs `<repository>@sha256:<digest>`. A tag alone is refused. |
+| `IMAGE_PULL_FAILED` | The registry or the engine did not deliver the image. The message says why, when sbx can tell. |
+| `IMAGE_PULL_CANCELLED` | The pull was interrupted. |
+| `IMAGE_UNVERIFIED` | An image plug-in named an ID that the engine does not hold, or a pull ended without the approved digest. |
 | `IMAGE_CONTEXT_LIMIT`, `IMAGE_CONTEXT_CHANGED` | The build context is over a limit, or changed while it was copied. |
 | `IMAGE_SETTINGS` | An option of an image source points into the tree. |
 | `OWNERSHIP_MISMATCH` | An object's exact ID, ownership marks or creation identity differ. It is left alone. |

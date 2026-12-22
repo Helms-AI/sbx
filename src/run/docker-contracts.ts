@@ -1,3 +1,4 @@
+import type { PullOptions, PullProgress, PullTarget } from './pull-stream.ts';
 import type { Usage } from './usage.ts';
 import type { Readable } from 'node:stream';
 import type { Expected, HealthRequest, ResourceRequest, WorkloadRequest } from './providers.ts';
@@ -127,6 +128,8 @@ export interface DockerApi {
   identify(read?: IdentityRead): Promise<string>;
   image(reference: string): Promise<Image>;
   images(): Promise<string[]>;
+  /** Pulls exactly one digest from its registry, without credentials, and confirms that the engine then holds it. */
+  pull(target: PullTarget, options: PullOptions, report: (progress: PullProgress) => void): Promise<void>;
   plan(requests: ResourceRequest[]): Promise<DockerIntent[]>;
   create(intent: DockerIntent): Promise<Created>;
   inspect(kind: ResourceKind, id: string): Promise<Observation | null>;

@@ -20,7 +20,6 @@ export type Result = RunListing | Cleanup | Stopped | undefined |
   Awaited<ReturnType<typeof readRunLogins | typeof readRunLog | typeof checkRun | typeof readRunStatus | typeof extendRun>>;
 import { lstat } from 'node:fs/promises';
 import { DiscoveryError } from '../errors.ts';
-import { readOverlay } from '../plan/config.ts';
 import { defaultGrantStore, defaultRunStore } from '../stores.ts';
 import { engineFlags, instanceOptions, loadWiring, openInstance, resolvePort, resolveProviders } from '../wiring/index.ts';
 import { checkRun } from './checks.ts';
@@ -28,9 +27,11 @@ import { startDetached } from './detach.ts';
 import { RunError } from './errors.ts';
 import { extendRun } from './extend.ts';
 import { followRunLog } from './follow.ts';
+import { untilInterrupted } from './interrupt.ts';
 import { readRunLogins } from './logins.ts';
 import { readRunLog } from './logs.ts';
 import { listRuns, runWorkloads } from './runtime.ts';
+import { selectedProfile } from './profile.ts';
 import { readRunStatus, watchRunEvents } from './status.ts';
 import { watchRuns } from './watch.ts';
 import { collectRuns, downRun } from './supervisor.ts';
@@ -54,26 +55,10 @@ const detachedArguments = (values: RunValues): string[] => Object.entries(values
   .filter(([name, value]) => name !== 'detach' && value !== undefined && value !== false)
   .flatMap(([name, value]) => (value === true ? [`--${name}`] : [value].flat().map((item) => `--${name}=${item}`)));
 
-// A stream ends on Ctrl-C, or once its reader has gone away.
 // Prints a line and waits while the reader of standard output is behind.
 async function writeSlowly(write: CommandInput['out'], line: string, signal: AbortSignal): Promise<void> {
   write(line);
   if (process.stdout.writableNeedDrain && !signal.aborted) await once(process.stdout, 'drain', { signal }).catch(() => {});
-}
-
-async function untilInterrupted(stream: (signal: AbortSignal) => Promise<void>): Promise<void> {
-  const stop = new AbortController();
-  const cancel = () => stop.abort();
-  process.on('SIGINT', cancel);
-  process.on('SIGTERM', cancel);
-  process.stdout.on('error', cancel);
-  try {
-    await stream(stop.signal);
-  } finally {
-    process.off('SIGINT', cancel);
-    process.off('SIGTERM', cancel);
-    process.stdout.off('error', cancel);
-  }
 }
 
 export async function runCommand(command: string, values: RunValues, id: string | undefined, launcher: CommandInput['launcher'],
@@ -120,10 +105,7 @@ export async function runCommand(command: string, values: RunValues, id: string 
   const flags = engineFlags(values);
   if (command !== 'up') return cleanUp(command, options, values, flags);
   // Only `up` reads the checkout's settings.
-  const effectiveProfile = values.profile ?? await scopedTree(values.tree)
-    .then((root) => readOverlay(root, values.config, { check: false }))
-    .then(({ data }) => (data && typeof data === 'object' && !Array.isArray(data) && typeof data['defaultProfile'] === 'string' ? data['defaultProfile'] : undefined))
-    .catch(() => undefined);
+  const effectiveProfile = await selectedProfile(values);
   const providers = await resolveProviders({
     tree: values.tree, profile: effectiveProfile, flags, pluginStore: values['plugin-store'],
   });

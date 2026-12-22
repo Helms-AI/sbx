@@ -54,6 +54,7 @@ export interface Engine extends Runtime {
     write: (stream: 'stdout' | 'stderr', chunk: Buffer) => void): Promise<void>;
   /** Only an engine that can measure has it. Null for a container that does not run. */
   usage?(id: string, expected: Owned): Promise<Usage | null>;
+  pull?: import('../run/docker-contracts.ts').DockerApi['pull'];
   exec(id: string, expected: Owned, argv: string[], options?: { timeoutMs?: number; signal?: AbortSignal }): Promise<Output>;
   forward(id: string, expected: Owned, ports: { target: number; port: number }): Promise<Launch>;
 }
@@ -86,6 +87,7 @@ export interface ContainerOptions extends Options<Engine> {
   /** The engine must have `follow` and `attach`. */
   streams?: boolean;
   measures?: boolean;
+  pullable?: string | undefined;
 }
 export interface NativeOptions extends Options<Native> { workloads: 'native'; command?: Launch }
 export type RuntimeOptions = ContainerOptions | NativeOptions;
