@@ -609,6 +609,7 @@ void test('sandbox/v1alpha2 adds to v1alpha1 and changes nothing in it', async (
     use: { $ref: '#/definitions/id' }, mount: { $ref: '#/definitions/treeMount' },
     route: { $ref: '#/definitions/serviceRoute' }, check: { $ref: '#/definitions/serviceCheck' },
   });
+  Object.assign(expected.definitions.instance.properties, { maxTtlSeconds: { type: 'integer', minimum: 1 } });
   Object.assign(expected.definitions.check.properties, { services: { $ref: '#/definitions/ids' } });
   const choices: object[] = expected.definitions.rule.properties.services.oneOf;
   choices.splice(1, 0, present(added.rule.properties.services.oneOf[1]));
@@ -636,6 +637,7 @@ void test('sandbox/v1alpha2 adds to v1alpha1 and changes nothing in it', async (
   const lamp = { run: 'native', argv: ['lamp'] };
   const additions: [object, string][] = [
     [{ source: { kind: 'detected' }, services: { lamp } }, 'INVALID_OVERLAY'],
+    [{ source: { kind: 'overlay' }, instance: { maxTtlSeconds: 60 }, services: { lamp } }, 'INVALID_OVERLAY'],
     [{ source: { kind: 'overlay' }, services: { lamp: { ...lamp, workload: { env: { A: 'lit' } } } }, environment: [{ services: ['lamp'], drop: ['A'] }] }, 'INVALID_OVERLAY'],
     [{ source: { kind: 'overlay' }, services: { lamp: { run: 'container', image: 'lamp:1', workload: {}, mount: { path: '.', target: '/w' } } } },
       'INVALID_OVERLAY'],
