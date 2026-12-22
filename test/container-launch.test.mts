@@ -72,6 +72,7 @@ function fixture(publications: Publication[] = [publication], volumes: string[] 
     workPath: '',
     saveIdentities: unexpected,
     stopRequested: unexpected,
+    extend: unexpected,
     update: unexpected,
     inspectResource: unexpected,
     resources: unexpected,

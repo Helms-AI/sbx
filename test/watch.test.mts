@@ -200,3 +200,11 @@ void test('watch reports an event file that stops being private while the stream
   });
   assert.equal(lines.filter((line) => line.type === 'gap' && line.reason === 'EVENTS_INVALID').length, 1);
 });
+
+void test('watch reports a moved expiry', async (t) => {
+  const f = await fixture(t);
+  const run = f.record('/one', { expiresAt: 1_000 });
+  await f.store.save(run);
+  const moved = (lines: WatchLine[]) => lines.some((line) => line.type === 'run' && line.run.expiresAt === 2_000);
+  assert.ok(moved(await connect(f, moved, { act: () => f.store.save({ ...run, expiresAt: 2_000 }) })));
+});

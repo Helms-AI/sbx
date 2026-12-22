@@ -19,6 +19,7 @@ import { eligible, expiryReason, reconcile } from './recovery.ts';
 import { createEvents, runEmitter } from './events.ts';
 import { runVersion, scopedTree, selectRun } from './store.ts';
 import { launchContainers } from './containers.ts';
+import { lifetimeOf } from './lifetime.ts';
 import { openEventLog, openRunLog } from './logs.ts';
 import { reopenProvider } from './providers.ts';
 
@@ -33,6 +34,7 @@ interface Service<TIntent extends object, TPrepared> {
   clock?: () => number;
   managed?: boolean;
   createStore?: boolean;
+  ttlSeconds?: number | undefined;
   preflight?(plan: ApprovedPlan['plan'], executables: ApprovedPlan['executables'], mounts: ApprovedPlan['mounts']): TPrepared | Promise<TPrepared>;
   events?: Pick<Events<RunEvent>, 'publish'>;
 }
@@ -58,10 +60,12 @@ export interface Report {
 }
 
 export async function superviseRun<TIntent extends object, TPrepared, TResult>(options: PlanRequest, authority: Authority, {
-  store: path, engine, processes, clock = Date.now, managed = false, preflight, createStore = false, events: observers,
+  store: path, engine, processes, clock = Date.now, managed = false, preflight, createStore = false, events: observers, ttlSeconds: requested,
  }: Service<TIntent, TPrepared>, effect: (checked: Checked<TPrepared>) => Promise<TResult> | TResult):
   Promise<Started<TResult> | Resolution> {
   return withApprovedPlan(options, authority, async ({ plan, executables, plugins, mounts, imageGrants }) => {
+    // Refused before anything is recorded. The approved plan itself stays as it was reviewed.
+    const ttlSeconds = lifetimeOf(plan.instance, requested);
     const prepared = await preflight?.(plan, executables, mounts);
     const { root: tree } = plan.inventory.tree;
     const git = 'git' in plan.inventory.tree ? plan.inventory.tree.git : undefined;
@@ -70,7 +74,7 @@ export async function superviseRun<TIntent extends object, TPrepared, TResult>(o
       initialize: true, create: createStore, roots: [tree, git?.commonDir, grantStore].filter((root) => root !== undefined),
     });
     const createdAt = clock();
-    const { ttlSeconds, expireWhenTreeVanishes } = plan.instance;
+    const { expireWhenTreeVanishes } = plan.instance;
     if (!store.id) throw new RunError('RUN_STORE_INVALID', 'The run store has no identity.');
     const record: RunRecord = {
       version: runVersion, id: newIdentity('run'), storeId: store.id, generation: newIdentity('generation'), tree,

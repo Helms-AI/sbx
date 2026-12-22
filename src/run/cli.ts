@@ -9,21 +9,23 @@ import { asEngine, asProcesses } from '../wiring/index.ts';
 
 type PlannedIntent = Awaited<ReturnType<NonNullable<Engine>['plan']>>[number];
 interface RunValues extends Pick<Values, 'tree' | 'config' | 'compose' | 'input' | 'profile' | 'apply' | 'all' | 'watch' |
-  'plugin-store' | 'since' | 'heartbeat' | 'run-store' | 'grant-store' | 'docker-socket'> { seed?: number }
+  'plugin-store' | 'since' | 'heartbeat' | 'run-store' | 'grant-store' | 'docker-socket' | 'ttl' | 'detach'> { seed?: number }
 interface Selection { store: string; tree?: string; all?: boolean; id?: string }
 type Cleanup = Report | (Resolution & {version: 1});
 type Stopped = Pick<RunRecord, 'id' | 'generation' | 'status'> & {
   version: 1; revision: RunRecord['revision']; seeds: Data | undefined;
 };
 export type Result = RunListing | Cleanup | Stopped | undefined |
-  Awaited<ReturnType<typeof readRunLogins | typeof readRunLog | typeof checkRun | typeof readRunStatus>>;
+  Awaited<ReturnType<typeof readRunLogins | typeof readRunLog | typeof checkRun | typeof readRunStatus | typeof extendRun>>;
 import { lstat } from 'node:fs/promises';
 import { DiscoveryError } from '../errors.ts';
 import { readOverlay } from '../plan/config.ts';
 import { defaultGrantStore, defaultRunStore } from '../stores.ts';
 import { engineFlags, instanceOptions, loadWiring, openInstance, resolvePort, resolveProviders } from '../wiring/index.ts';
 import { checkRun } from './checks.ts';
+import { startDetached } from './detach.ts';
 import { RunError } from './errors.ts';
+import { extendRun } from './extend.ts';
 import { readRunLogins } from './logins.ts';
 import { readRunLog } from './logs.ts';
 import { listRuns, runWorkloads } from './runtime.ts';
@@ -44,6 +46,11 @@ async function beforeFirstRun(command: string, values: RunValues): Promise<RunLi
   if (command === 'gc') return { version: runVersion, apply: Boolean(values.apply), candidates: [], results: [] };
   throw new DiscoveryError('RUN_NOT_FOUND', 'No run has been recorded yet.');
 }
+
+// The same command line for the supervisor. `=` keeps a value that starts with a dash.
+const detachedArguments = (values: RunValues): string[] => Object.entries(values)
+  .filter(([name, value]) => name !== 'detach' && value !== undefined && value !== false)
+  .flatMap(([name, value]) => (value === true ? [`--${name}`] : [value].flat().map((item) => `--${name}=${item}`)));
 
 // A stream ends on Ctrl-C, or once its reader has gone away.
 async function untilInterrupted(stream: (signal: AbortSignal) => Promise<void>): Promise<void> {
@@ -81,9 +88,19 @@ export async function runCommand(command: string, values: RunValues, id: string 
     return readRunLog({ ...options, id });
   }
   if (command === 'check') return checkRun(options);
+  if (command === 'extend') {
+    if (!id) throw new DiscoveryError('RUN_NOT_FOUND', 'Expected a run ID.');
+    return extendRun({ ...options, id, seconds: Number(values.ttl) });
+  }
   if (command === 'status') {
     if (!values.watch) return readRunStatus(options);
     await untilInterrupted((signal) => watchRunEvents({ ...options, signal, write }));
+    return;
+  }
+
+  if (command === 'up' && values.detach) {
+    if (!launcher) throw new RunError('RUN_START_FAILED', 'Could not start the run supervisor.');
+    await startDetached({ launcher, args: detachedArguments(values), write });
     return;
   }
 
@@ -113,6 +130,7 @@ export async function runCommand(command: string, values: RunValues, id: string 
     const processes = providers.open('processes');
     const { record, issues } = await runWorkloads<PlannedIntent>(values, authority, {
       ...options, ...(engine && { engine }), ...(processes && { processes }), createStore: values['run-store'] === undefined,
+      ...(values.ttl !== undefined && { ttlSeconds: Number(values.ttl) }),
       ...(evidence && { verifyListener: evidence.listenerOwned }),
       signal: stop.signal, onReady: (result) => { reported = true; onReady(result); },
     });

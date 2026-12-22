@@ -147,6 +147,7 @@ export type Job = {
 export type Tls = 'off' | { cert?: Text; key?: Text; ca?: Text; provider?: { argv: Argv; output: { cert: 'file'; key: 'file'; ca: 'file' } } };
 export type Instance = {
   ttlSeconds?: number;
+  maxTtlSeconds?: number;
   expireWhenTreeVanishes?: boolean;
   listeners?: Record<string, { bind?: '127.0.0.1' | '::1'; port?: Port; hostLabel?: string; tls?: Tls }>;
 };

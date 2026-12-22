@@ -107,6 +107,23 @@ void test('control stops on request, expiry, vanished tree or journal failure an
   }
 });
 
+void test('a moved expiry outlives the first one and still ends the run', async (t) => {
+  const ctx = await fixture(t);
+  let now = 400;
+  let polls = 0;
+  ctx.clock = () => now;
+  ctx.run.expiresAt = 500;
+  ctx.run.stopRequested = async () => {
+    polls++;
+    if (polls === 1) ctx.run.expiresAt = 600;
+    if (polls === 2) now = 599;
+    if (polls === 4) now = 600;
+    return false;
+  };
+  await startControl(ctx);
+  assert.deepEqual([polls, ctx.signal.aborted, ctx.controlFailure], [4, true, undefined]);
+});
+
 void test('absent engine, job identity, command and approval fail before execution', async (t) => {
   const ctx = await fixture(t);
   const app = required(ctx.workloads, 'app');

@@ -8,8 +8,9 @@ interface Responses {
   check: { checks: readonly object[] };
   status: { status: object };
   drain: { accepted: true };
+  extend: { expiresAt: number | null };
 }
-type Handlers = { [K in keyof Responses]: (signal: AbortSignal, replied: Promise<void>) => Responses[K] | Promise<Responses[K]> };
+type Handlers = { [K in keyof Responses]: (signal: AbortSignal, replied: Promise<void>, amount: number) => Responses[K] | Promise<Responses[K]> };
 type Send = (options: RequestOptions, callback: (response: IncomingMessage) => void) => ClientRequest;
 interface ControlInfo { key: string; port: number; generation: string }
 export interface Reply { statusCode: number; result: DataObject }
@@ -39,19 +40,24 @@ const signed = (key: string, data: string, signature: unknown) => isDigest(signa
 // The file keeps the name it had when checks were the only request.
 const controlPath = (work: string) => join(work, 'check-control.json');
 // A check proof covers the nonce alone, as it always has. Every other proof also names its request,
-// so a proof for one request never passes for another.
+// so a proof for one request never passes for another. The name includes the amount that `extend` carries.
 const scope = (type: string, nonce: string) => (type === 'check' ? nonce : nonce + '\n' + type);
 const requestWindow = 15_000;
 export const batchTimeout = 60_000;
-export const controlRequests = ['check', 'status', 'drain'] as const;
+export const controlRequests = ['check', 'status', 'drain', 'extend'] as const;
+
+// The refusals a caller may learn about. Any other failure is reported as unavailable.
+const refusals = ['CHECK_APPROVAL', 'RUN_LIFETIME_LIMIT'] as const;
 
 const failure = (code: 'CONTROL_UNAVAILABLE' | 'CONTROL_IDENTITY') => new RunError(code, {
   CONTROL_UNAVAILABLE: 'The selected run has no reachable supervisor.',
   CONTROL_IDENTITY: 'The control response did not identify the selected run.',
 }[code]);
+export const controlUnavailable = (): RunError => failure('CONTROL_UNAVAILABLE');
 
 // Opens the private endpoint of one live supervisor. Each handler answers one request type: it takes the
-// request's abort signal and a promise that settles once its reply has left, and returns the reply fields.
+// request's abort signal, a promise that settles once its reply has left and the amount that `extend`
+// carries (0 for the others), and returns the reply fields.
 export async function openControl(run: Pick<Run, 'id' | 'workPath' | 'generation'>, signal: AbortSignal,
   handlers: Handlers): Promise<() => Promise<void>> {
   const key = randomBytes(32).toString('hex');
@@ -61,25 +67,26 @@ export async function openControl(run: Pick<Run, 'id' | 'workPath' | 'generation
     req.on('error', () => res.destroy());
     const nonce = req.headers['x-sbx-check-nonce'];
     const proof = req.headers['x-sbx-check-proof'];
-    const type = typeof req.url === 'string' && /^\/[a-z]{1,16}$/.test(req.url) ? req.url.slice(1) : undefined;
+    const target = typeof req.url === 'string' && /^\/[a-z]{1,16}(\/[1-9]\d{0,8})?$/.test(req.url) ? req.url.slice(1) : undefined;
     const now = Date.now();
-    if (signal.aborted || req.method !== 'POST' || !type || req.headers.host !== loopback + ':' + bound.port ||
+    if (signal.aborted || req.method !== 'POST' || !target || req.headers.host !== loopback + ':' + bound.port ||
         req.headers.origin || req.headers['transfer-encoding'] || Number(req.headers['content-length'] ?? 0) !== 0 ||
         typeof nonce !== 'string' || !/^\d{13}\.[a-f0-9-]{36}$/.test(nonce) ||
         Math.abs(now - Number(nonce.slice(0, 13))) > requestWindow ||
-        !signed(key, 'request\n' + scope(type, nonce), proof)) {
+        !signed(key, 'request\n' + scope(target, nonce), proof)) {
       res.writeHead(404, { connection: 'close' }).end();
       return;
     }
+    const [type = '', amount] = target.split('/');
     for (const [past, expires] of used) if (expires < now) used.delete(past);
     const send = (status: number, result: object) => {
       if (res.destroyed) return;
       const body = JSON.stringify(result);
       res.writeHead(status, { 'content-type': 'application/json', connection: 'close',
-        'x-sbx-check-proof': sign(key, 'response\n' + scope(type, nonce) + '\n' + status + '\n' + body) }).end(body);
+        'x-sbx-check-proof': sign(key, 'response\n' + scope(target, nonce) + '\n' + status + '\n' + body) }).end(body);
     };
     const checking = type === 'check';
-    if (!requestType(type) || !Object.hasOwn(handlers, type)) {
+    if (!requestType(type) || !Object.hasOwn(handlers, type) || (type === 'extend') !== (amount !== undefined)) {
       send(400, { code: 'CONTROL_REQUEST' });
       return;
     }
@@ -94,11 +101,11 @@ export async function openControl(run: Pick<Run, 'id' | 'workPath' | 'generation
     const replied = new Promise<void>((resolve) => res.once('close', resolve));
     res.once('close', () => disconnect.abort());
     const deadline = AbortSignal.any([signal, disconnect.signal, AbortSignal.timeout(batchTimeout)]);
-    const answer = Promise.resolve().then(async () => handlers[type](deadline, replied)).then(
+    const answer = Promise.resolve().then(async () => handlers[type](deadline, replied, Number(amount ?? 0))).then(
       (fields) => send(200, { version: runVersion, id: run.id, generation: run.generation, ...fields }),
       (error: unknown) => {
-        const denied = error instanceof Error && 'code' in error && error.code === 'CHECK_APPROVAL';
-        send(denied ? 403 : 503, { code: denied ? 'CHECK_APPROVAL' : checking ? 'CHECK_UNAVAILABLE' : 'CONTROL_UNAVAILABLE' });
+        const denied = refusals.find((code) => error instanceof Error && 'code' in error && error.code === code);
+        send(denied ? 403 : 503, { code: denied ?? (checking ? 'CHECK_UNAVAILABLE' : 'CONTROL_UNAVAILABLE') });
       },
     );
     if (checking) active = answer.finally(() => { active = undefined; });

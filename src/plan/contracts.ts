@@ -169,7 +169,7 @@ export interface Compiled extends Draft {
   profile: ProfileFields & { name: string | null; defaultProfile?: string; services?: string[] | null; jobs?: string[] };
   workloads: Workload[];
   inputs: Record<string, ResolvedInput>;
-  instance: { ttlSeconds: number | undefined; expireWhenTreeVanishes: boolean | undefined; listeners: Listener[] };
+  instance: { ttlSeconds: number | undefined; maxTtlSeconds?: number; expireWhenTreeVanishes: boolean | undefined; listeners: Listener[] };
   routes: PlannedRoute[];
   checks: PlannedCheck[];
   jobs: PlannedJob[];

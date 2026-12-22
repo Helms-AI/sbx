@@ -6,6 +6,7 @@ import type { Prepared } from './preflight.ts';
 import type { RunEvent } from './events.ts';
 import type { Notification } from '../spi/ports.ts';
 import { failureCode } from './recovery.ts';
+import { extendedExpiry } from './lifetime.ts';
 import { references } from './values.ts';
 import { mkdir } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -49,6 +50,7 @@ function collectPlanSecretNames(plan: Context['plan']): string[] {
 interface Managed<T extends object> extends Runtime {
   store: string;
   createStore?: boolean;
+  ttlSeconds?: number | undefined;
   engine?: NonNullable<Runtime['engine']> & CreationEngine<T> & RecoveryEngine;
 }
 function notification(event: RunEvent): Notification['event'] | undefined {
@@ -109,6 +111,15 @@ async function execute(checked: Checked<Prepared>, options: Options, authority: 
         return { checks: await executeChecks(ctx, batchSignal) };
       },
       status: () => ({ status: liveStatus(ctx) }),
+      async extend(_signal, _replied, seconds) {
+        const expiresAt = await run.extend((current) => {
+          signal.throwIfAborted();
+          return extendedExpiry(current, plan.instance, seconds, ctx.clock());
+        });
+        // The run may have begun to stop while the new expiry was being saved.
+        signal.throwIfAborted();
+        return { expiresAt };
+      },
       // Stops the run as a stop file does, once the reply that accepts the request has left.
       drain(_signal, replied) {
         void replied.then(() => cancel.abort());

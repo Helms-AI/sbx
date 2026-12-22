@@ -96,6 +96,8 @@ export async function resolveCapabilities(plan: Plan, executableDirs: readonly s
   if (capabilities.network) add('network', null, capabilities.network);
   add('lifetime', null, {
     ttlSeconds: plan.instance.ttlSeconds, expireWhenTreeVanishes: plan.instance.expireWhenTreeVanishes,
+    // Named only when declared, so an earlier grant still covers a plan without it.
+    ...(plan.instance.maxTtlSeconds !== undefined && { maxTtlSeconds: plan.instance.maxTtlSeconds }),
   });
 
   // A plug-in the plan uses is pinned by version and by the hash of its whole directory.

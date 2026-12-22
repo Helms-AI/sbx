@@ -6,6 +6,8 @@ const scope = '[--run-store <directory>] [--tree <directory>]';
 const store = { 'run-store': text, tree: text };
 const engine = { 'docker-socket': text };
 const runId = { min: 0, max: 1 };
+// The control endpoint takes the same range.
+const seconds = (value: string | undefined) => value !== undefined && /^[1-9]\d{0,8}$/.test(value);
 
 function failed(result: Result): number {
   if (!result) return 0;
@@ -32,12 +34,14 @@ const actions: RunAction[] = [
   {
     type: 'up',
     usage: ['up [--grant-store <directory>] [--run-store <directory>] [--tree <directory>] [--compose <file>]\n' +
-      '      [--config <file>] [--profile <name>] [--input <name=value>]... [--docker-socket <path>] [--seed <number>]'],
+      '      [--config <file>] [--profile <name>] [--input <name=value>]... [--docker-socket <path>] [--seed <number>]\n' +
+      '      [--ttl <seconds>] [--detach]'],
     options: {
       'grant-store': text, 'plugin-store': text, ...store, compose: text, config: text, profile: text, input: list, ...engine, seed: text,
+      ttl: text, detach: flag,
     },
-    validate: ({ seed }) => seed === undefined || (/^-?\d+$/.test(seed) && Number.isSafeInteger(Number(seed))),
-
+    validate: ({ seed, ttl }) => (ttl === undefined || seconds(ttl)) &&
+      (seed === undefined || (/^-?\d+$/.test(seed) && Number.isSafeInteger(Number(seed)))),
   },
   {
     type: 'ls',
@@ -52,6 +56,13 @@ const actions: RunAction[] = [
     options: { ...store, all: flag, since: text, heartbeat: text },
     validate: ({ all, tree, heartbeat }) => !(all && tree) &&
       (heartbeat === undefined || (/^\d{1,4}$/.test(heartbeat) && Number(heartbeat) >= 1 && Number(heartbeat) <= 3600)),
+  },
+  {
+    type: 'extend',
+    usage: [`extend <run-id> --ttl <seconds> ${scope}`],
+    options: { ...store, ttl: text },
+    positionals: { min: 1 },
+    validate: ({ ttl }) => seconds(ttl),
   },
   { type: 'check', usage: [`check [<run-id>] ${scope}`], options: store, positionals: runId },
   { type: 'logins', usage: [`logins [<run-id>] ${scope}`], options: store, positionals: runId },

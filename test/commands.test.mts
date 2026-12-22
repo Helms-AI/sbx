@@ -17,7 +17,7 @@ import { RunError } from '../src/run/errors.ts';
 
 const project = fileURLToPath(new URL('../', import.meta.url));
 const bin = join(project, 'bin', 'sbx.ts');
-const names = ['inventory', 'doctor', 'validate', 'plan', 'init', 'trust', 'up', 'ls', 'status', 'watch', 'check', 'logins', 'logs', 'down', 'gc', 'volume',
+const names = ['inventory', 'doctor', 'validate', 'plan', 'init', 'trust', 'up', 'ls', 'status', 'watch', 'extend', 'check', 'logins', 'logs', 'down', 'gc', 'volume',
   'recipes', 'providers', 'config', 'detect', 'plugin', 'spi', 'capabilities'];
 
 const help = `Usage:
@@ -38,9 +38,11 @@ const help = `Usage:
   sbx trust revoke [--grant-store <directory>] [--tree <directory>]
   sbx up [--grant-store <directory>] [--run-store <directory>] [--tree <directory>] [--compose <file>]
       [--config <file>] [--profile <name>] [--input <name=value>]... [--docker-socket <path>] [--seed <number>]
+      [--ttl <seconds>] [--detach]
   sbx ls [--run-store <directory>] [--tree <directory> | --all]
   sbx status [<run-id>] [--run-store <directory>] [--tree <directory>] [--watch]
   sbx watch [--run-store <directory>] [--tree <directory> | --all] [--since <cursor>] [--heartbeat <seconds>]
+  sbx extend <run-id> --ttl <seconds> [--run-store <directory>] [--tree <directory>]
   sbx check [<run-id>] [--run-store <directory>] [--tree <directory>]
   sbx logins [<run-id>] [--run-store <directory>] [--tree <directory>]
   sbx logs <run-id> [--run-store <directory>] [--tree <directory>]
@@ -82,7 +84,7 @@ async function run<P, R extends object | undefined>(registry: Commands<P, R>, ..
 void test('the registry lists the built-in commands, each with its own flags, usage and execution', () => {
   assert.deepEqual(commands.list().map(({ type }) => type), names);
   assert.deepEqual(commands.types(), [...names].sort());
-  assert.equal(builtinCommands.length, 23);
+  assert.equal(builtinCommands.length, 24);
   const fallbacks = Object.values(failures);
   for (const command of commands.list()) {
     assert.equal(commands.get(command.type), command);
@@ -149,7 +151,8 @@ void test('each command rejects flags, positionals and values outside its own ru
     ['trust', 'revoke', '--exec-dir', 'bin'], ['trust', 'revoke', '--profile', 'dev'], ['trust', 'review', '--run-store', 'runs'],
     ['up', 'a'.repeat(8)], ['up', '--seed', 'five'], ['up', '--seed', '1.5'], ['up', '--seed', '9007199254740992'], ['up', '--apply'],
     ['ls', '--all', '--tree', 'tree'], ['ls', '--compose', 'compose.yaml'], ['ls', '--docker-socket', 'docker.sock'],
-    ['ls', '--grant-store', 'grants'], ['check', '--all'], ['watch', '--all', '--tree', 'tree'], ['watch', '--heartbeat', '0'], ['watch', 'a'.repeat(8)], ['capabilities', 'x'], ['check', 'a', 'b'], ['logs'], ['logs', '--profile', 'dev', 'a'.repeat(8)],
+    ['ls', '--grant-store', 'grants'], ['check', '--all'], ['watch', '--all', '--tree', 'tree'], ['watch', '--heartbeat', '0'], ['up', '--ttl', '0'], ['up', '--ttl', '1.5'], ['up', '--ttl', '1000000000'],
+    ['extend', '--ttl', '5'], ['extend', 'a'.repeat(8)], ['extend', 'a'.repeat(8), '--ttl', '-5'], ['ls', '--detach'], ['watch', 'a'.repeat(8)], ['capabilities', 'x'], ['check', 'a', 'b'], ['logs'], ['logs', '--profile', 'dev', 'a'.repeat(8)],
     ['logins', '--docker-socket', 'docker.sock'], ['down', '--apply'], ['down', '--config', 'sandbox.yaml'], ['gc', 'a'.repeat(8)],
     ['gc', '--all'], ['doctor', '--run-store', 'runs'], ['doctor', '--linked-root', 'roots'],
     ['status', 'a', 'b'], ['status', '--all'], ['status', '--apply'], ['status', '--docker-socket', 'docker.sock'],

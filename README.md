@@ -47,6 +47,7 @@ and the reference.
   - [`init`](#init)
   - [`trust`](#trust-1)
   - [`up`, `ls`, `check`, `logs` and `logins`](#up-ls-check-logs-and-logins)
+  - [Lifetimes and background runs](#lifetimes-and-background-runs)
   - [`status`](#status)
   - [`down` and `gc`](#down-and-gc)
   - [`recipes`, `providers`, `config`, `detect` and `plugin`](#recipes-providers-config-detect-and-plugin)
@@ -492,7 +493,7 @@ are checked again after links are resolved.
 | `inputs.<id>` | A typed input: `type` (`string`, `number`, `boolean`, `file`, `port` or `url`), `default`, `values` and `sensitive`. Referenced as `${inputs.<id>}`. |
 | `identities.<id>` | A test login, written `<id>: {}`. At most 32. See [Seeding](#seeding). |
 | `jobs.<id>` | A one-shot command or a seed job. See [Jobs and builds](#jobs-and-builds). |
-| `instance` | `ttlSeconds`, `expireWhenTreeVanishes` and `listeners.<id>`. See [Loopback gateway, routes and TLS](#loopback-gateway-routes-and-tls). |
+| `instance` | `ttlSeconds`, `maxTtlSeconds`, `expireWhenTreeVanishes` and `listeners.<id>`. See [Lifetimes and background runs](#lifetimes-and-background-runs) and [Loopback gateway, routes and TLS](#loopback-gateway-routes-and-tls). |
 | `routes.<id>` | A gateway route: `listener`, `match: {kind: exact or prefix, path}`, then `target` or `reject`, and optionally `stripPrefix` and `websocket`. |
 | `checks.<id>` | An HTTP check (`url`) or an argv check (`argv`). See [Checks](#checks). |
 
@@ -1137,10 +1138,11 @@ operator prompts also go to stderr. `sbx --help` prints the usage, and
 | `trust review` and `trust enroll [--grant-store] [--tree] [--compose] [--config] [--profile] [--linked-root]... [--exec-dir]...` | Reviews the plan's capabilities. Enrolls a grant after a person pastes the review ID. | `sbx trust review --tree "$checkout" --exec-dir "$tool_bin"` |
 | `trust check [--grant-store] [--tree] [--compose] [--config] [--profile]` | Checks the plan against the grant, without a terminal. | `sbx trust check --tree "$checkout"` |
 | `trust revoke [--grant-store] [--tree]` | Removes the grant after a typed confirmation. | `sbx trust revoke --tree "$checkout"` |
-| `up [--grant-store] [--run-store] [--tree] [--compose] [--config] [--profile] [--docker-socket] [--seed <number>]` | Checks the grant, starts the run and supervises it in the foreground. | `sbx up --tree "$checkout" --seed 42` |
+| `up [--grant-store] [--run-store] [--tree] [--compose] [--config] [--profile] [--docker-socket] [--seed <number>] [--ttl <seconds>] [--detach]` | Checks the grant, starts the run and supervises it in the foreground, or in the background with `--detach`. | `sbx up --tree "$checkout" --seed 42` |
 | `ls [--run-store] [--tree \| --all]` | Lists the runs of a tree, or of the whole store. | `sbx ls --all` |
 | `status [<run-id>] [--run-store] [--tree] [--watch]` | Prints the stored and the live summary of a run. `--watch` prints its events as JSON lines. | `sbx status --watch --tree "$checkout"` |
 | `watch [--run-store] [--tree \| --all] [--since <cursor>] [--heartbeat <seconds>]` | Follows every run of a tree or store on one stream of JSON lines. | `sbx watch --all` |
+| `extend <run-id> --ttl <seconds> [--run-store] [--tree]` | Keeps a live run for at least that many seconds from now. | `sbx extend "$run_id" --ttl 600 --tree "$checkout"` |
 | `check [<run-id>] [--run-store] [--tree]` | Runs the approved checks of a live run. | `sbx check --tree "$checkout"` |
 | `logins [<run-id>] [--run-store] [--tree]` | Prints the test logins of a live run. | `sbx logins --tree "$checkout"` |
 | `logs <run-id> [--run-store] [--tree]` | Prints the run log, at most 128 KiB. | `sbx logs "$run_id" --tree "$checkout"` |
@@ -1167,10 +1169,12 @@ operator prompts also go to stderr. `sbx --help` prints the usage, and
 | `--input <name=value>` | `doctor`, `validate`, `plan`, `trust` except `revoke`, `up` | Repeatable. Binds a declared typed input within its approved `values` domain. |
 | `--docker-socket <path>` | `doctor`, `init --detect`, `up`, `down`, `gc`, `providers`, `config explain` | An absolute path to a local Docker socket. It is the flag layer of the runtime binding. It always means Docker. |
 | `--grant-store <directory>` | `trust`, `up` | The grant store. Defaults to `~/.sbx-grants`. |
-| `--run-store <directory>` | `up`, `ls`, `status`, `watch`, `check`, `logins`, `logs`, `down`, `gc` | The run store. Defaults to `~/.sbx-runs`. |
+| `--run-store <directory>` | `up`, `ls`, `status`, `watch`, `extend`, `check`, `logins`, `logs`, `down`, `gc` | The run store. Defaults to `~/.sbx-runs`. |
 | `--plugin-store <directory>` | `plugin`, `doctor`, `validate`, `plan`, `init`, `trust` except `revoke`, `up`, `down`, `gc`, `recipes`, `providers`, `config explain` | The plug-in store. Defaults to `~/.config/sbx/plugins`. |
 | `--linked-root <directory>`, `--exec-dir <directory>` | `trust review`, `trust enroll` | Repeatable. Worktree roots and trusted executable directories of the grant. |
 | `--seed <number>` | `up` | A safe integer that replaces the seed number of every seed job for this run. |
+| `--ttl <seconds>` | `up`, `extend` | A lifetime from 1 to 999999999 seconds, within the approved maximum. |
+| `--detach` | `up` | Returns when the run is ready and leaves it running. |
 | `--explain` | `plan` | Adds the reason for each outcome. |
 | `--write` | `init` | Creates the overlay file. It never replaces a file. |
 | `--detect`, `--app <directory>`, `--env-templates`, `--suggest`, `--suggest-file <pattern>` | `init`, `detect` | See [Detection](#detection). `--suggest-file` needs `--suggest`. With `--detect`, `init` takes no `--config`, `--compose` or `--plugin-store`. |
@@ -1265,7 +1269,7 @@ lifetime and resource identities before starting workloads. Each mutation locks
 one run. The journal survives process exit and retains a record of successful
 cleanup.
 
-Run `up` in the foreground. It prints a versioned JSON result after startup,
+By default `up` runs in the foreground. It prints a versioned JSON result after startup,
 with the run ID, revision, status, listener origins, workload endpoints and log path, then keeps
 supervising the run. Use a second terminal to read status and logs or request
 shutdown. Ctrl-C, an elapsed TTL, or an enabled tree-disappearance policy also
@@ -1296,6 +1300,43 @@ container output when the engine logging driver supports reading it.
 edit or grant revocation. Use the recorded canonical tree path if the tree has
 vanished. GC previews eligible runs by default and rechecks eligibility under
 the run lock for `--apply`. Unreachable engines leave cleanup pending.
+
+### Lifetimes and background runs
+
+```sh
+sbx up --detach --ttl 600 --tree "$checkout"        # returns when the run is ready
+sbx extend "$run_id" --ttl 600 --tree "$checkout"   # at least 600 more seconds from now
+```
+
+`up --detach` prints the same JSON as `up` once the run is ready, then exits 0.
+The supervisor keeps running in its own session, so the run survives the
+terminal or program that started it. If the start fails, `up --detach` reports
+the same error and exit code as `up`. Ctrl-C before the run is ready stops the
+start and cleans up. Later errors go to the journal, so read them with `status`.
+
+The supervisor ends a run at its expiry and cleans it up. The approval sets the
+limit:
+
+| `instance` in the overlay | Lifetime without `--ttl` | Longest lifetime |
+| --- | --- | --- |
+| `ttlSeconds: 600`, `maxTtlSeconds: 3600` | 600 seconds | 3600 seconds |
+| `ttlSeconds: 600` | 600 seconds | 600 seconds |
+| `maxTtlSeconds: 3600` | 3600 seconds | 3600 seconds |
+| Neither | No expiry | No limit |
+
+`maxTtlSeconds` needs `sandbox/v1alpha2`. Adding or changing it needs a new
+trust review. The limit counts from the start of the run, so extending again and
+again can't pass it. A longer request fails with `RUN_LIFETIME_LIMIT` and
+changes nothing. With `ttlSeconds` alone, a run can be extended only if `--ttl`
+started it with a shorter lifetime.
+
+`extend` prints the `expiresAt` that now applies, in milliseconds. It never
+moves an expiry closer, and a run without an expiry stays that way, with
+`expiresAt: null`. If it fails with `CONTROL_UNAVAILABLE`, read `expiresAt` from
+`status` before you rely on either value.
+
+A lifetime is enforced only while the supervisor is alive. If the supervisor
+itself is killed or the machine restarts, run `gc --apply`.
 
 ### `status`
 
@@ -2860,6 +2901,7 @@ prints as `{"version": 1, "error": {"code", "message", "location"}}` on stderr.
 | `INVALID_IMAGE` | The image is not a literal name with an optional tag or digest. |
 | `INVALID_COMMAND` | A command has no executable. |
 | `INVALID_INPUT` | An input value is not a literal of its type, or a default is outside `values`. |
+| `INVALID_LIFETIME` | `ttlSeconds` is longer than `maxTtlSeconds`. |
 | `INVALID_REFERENCE` | A `${...}` reference names nothing this consumer can use. |
 | `REFERENCE_TYPE` | A value or reference has the wrong type for its field. |
 | `INVALID_DEPENDENCY` | A dependency targets something that does not run, is declared twice, or asks for success from a workload that never exits. |
@@ -2992,6 +3034,7 @@ the `reason` of a state change.
 | `RUN_START_FAILED`, `RUN_CANCELLED` | The run stopped during startup, or was cancelled. |
 | `RUN_CLEANUP_PENDING` | The run stopped and cleanup did not finish. `issues` lists why. Run `down` or `gc --apply`. |
 | `RUN_BUSY` | Another command holds the run lock. |
+| `RUN_LIFETIME_LIMIT` | `--ttl` asks for a longer lifetime than the approval allows. |
 | `PLAN_CHANGED` | The checked plan changed under a live run. Start a new run. |
 | `PORT_ALLOCATION`, `LISTENER_BIND` | No free loopback port, or the gateway could not bind its listener. |
 | `PROCESS_START`, `PROCESS_PATH_CHANGED` | A native command could not start, or its approved executable or directory changed. |

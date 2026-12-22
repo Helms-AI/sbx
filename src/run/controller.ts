@@ -38,6 +38,8 @@ export interface Run extends Pick<RunRecord, 'id' | 'generation' | 'expiresAt'> 
   emit: Emit;
   saveIdentities(identities: Logins): Promise<void>;
   stopRequested(): Promise<boolean>;
+  /** Moves the expiry to what `next` returns for the current record, once that is on disk. */
+  extend(next: (current: Pick<RunRecord, 'createdAt' | 'expiresAt'>) => number | null): Promise<number | null>;
   update(status: RunStatus, summary: DataObject): Promise<void>;
   inspectResource(kind: ResourceKind, id: string): Promise<Observation | null>;
   inspectResource<T>(kind: ResourceKind, id: string, read: Read<T>): Promise<T | null>;
@@ -160,12 +162,22 @@ export function journalController<TIntent extends object>(store: RunStore, recor
     run: {
       id: record.id,
       generation: record.generation,
-      expiresAt: record.expiresAt,
+      // Read from the record each time, because an extension moves it.
+      get expiresAt() { return record.expiresAt; },
       logPath: store.logPath(record.id),
       workPath: store.workPath(record.id),
       saveIdentities: (identities) => store.saveIdentities(record.id, identities),
       stopRequested: () => store.stopRequested(record.id),
       emit,
+      extend(next) {
+        return serialize(async () => {
+          const expiresAt = next(record);
+          if (expiresAt === record.expiresAt) return expiresAt;
+          await store.save({ ...record, expiresAt });
+          record.expiresAt = expiresAt;
+          return expiresAt;
+        });
+      },
       update(status, summary) {
         return serialize(async () => {
           const from = record.status;
