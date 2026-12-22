@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { appendFile, chmod, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
@@ -67,8 +68,9 @@ const last = (lines: WatchLine[]) => present(lines.at(-1)).cursor;
 
 void test('watch prints one snapshot of every run, then numbered changes from all trees', async (t) => {
   const f = await fixture(t);
+  const started = randomUUID();
   const one = f.record('/one', { status: 'ready', summary: { evidence: evidence(Date.now() + 60_000), log: '/private/log', secret: 'hidden',
-    listeners: [{ id: 'main', origin: 'http://127.0.0.1:1' }], endpoints: [], workloads: { api: { generation: 1, pid: 9 } } } });
+    listeners: [{ id: 'main', origin: 'http://127.0.0.1:1' }], endpoints: [], workloads: { api: { generation: started, pid: 9 }, odd: { generation: 7 } } } });
   await f.store.save(one);
   const two = f.record('/two');
   const lines = await connect(f, (seen) => events(seen).length === 1 && seen.some((line) => line.type === 'run'), {
@@ -82,7 +84,7 @@ void test('watch prints one snapshot of every run, then numbered changes from al
   assert.equal(first.resumed, false);
   assert.deepEqual(first.runs.map(({ id }) => id), [one.id]);
   assert.deepEqual(first.runs[0]?.listeners, [{ id: 'main', origin: 'http://127.0.0.1:1' }]);
-  assert.deepEqual(first.runs[0]?.workloads, { api: { generation: 1 } });
+  assert.deepEqual(first.runs[0]?.workloads, { api: { generation: started }, odd: { generation: null } });
   assert.ok(!JSON.stringify(lines).includes('hidden') && !JSON.stringify(lines).includes('/private/log'));
   assert.deepEqual(lines.map(({ sequence }) => sequence), lines.map((_, index) => index + 1));
   assert.ok(lines.some((line) => line.type === 'run' && line.run.id === two.id));

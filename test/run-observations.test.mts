@@ -90,6 +90,7 @@ void test('check control separates busy, unavailable, approval and response iden
     drain: () => ({ accepted: true }),
     extend: () => assert.fail('unexpected extension'),
     exec: () => assert.fail('unexpected command'),
+    usage: () => assert.fail('unexpected measurement'),
   });
   t.after(close);
   const first = checkRun(selection);
@@ -113,6 +114,7 @@ void test('an extension is signed with its amount, and its refusal keeps its cod
     status: () => ({ status: {} }),
     drain: () => ({ accepted: true }),
     exec: () => { throw new RunError('EXEC_APPROVAL', 'approval'); },
+    usage: () => assert.fail('unexpected measurement'),
     extend: (_signal, _replied, argument) => {
       const seconds = Number(argument);
       amounts.push(seconds);

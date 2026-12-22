@@ -1,4 +1,5 @@
 import type { Duplex } from 'node:stream';
+import { containerUsage } from './usage.ts';
 import { Agent, request } from 'node:http';
 import { createConnection, Socket } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -129,6 +130,7 @@ export function apiBackend(socketPath: string, dialect: ApiDialect): DockerApi {
   const agent = new Agent({ keepAlive: true, maxSockets: 1 });
   let opened = false;
   let identity: string | undefined;
+  let machineBytes: unknown;
   // Once identified, this command cannot reconnect to a replacement daemon.
   agent.createConnection = () => {
     if (opened) {
@@ -403,6 +405,15 @@ export function apiBackend(socketPath: string, dialect: ApiDialect): DockerApi {
       if (!Array.isArray(items)) throw unexpected();
       return items.filter((item: unknown) => marks.every(([key, mark]) => field(field(item, 'Labels'), key) === mark))
         .map((item: unknown) => observed(kind, item));
+    },
+    async usage(id, expected) {
+      const container = await confirm('container', id, expected);
+      if (!container?.running) return null;
+      // These have connections of their own, so a slow answer never delays the run. The container may end at any time.
+      machineBytes ??= field((await apiRequest('GET', '/info', undefined, [200], 5_000, false, true)).value, 'MemTotal');
+      const { status, value } = await apiRequest('GET', objectPath('container', id) + '/stats?stream=false&one-shot=true', undefined,
+        [200, 404, 409], 5_000, false, true);
+      return status === 200 ? containerUsage(value, machineBytes) : null;
     },
     async exec(id, expected, argv, { timeoutMs = 10_000, signal } = {}) {
       const attempt = signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs);

@@ -54,10 +54,10 @@ const actions: RunAction[] = [
   { type: 'status', usage: [`status [<run-id>] ${scope} [--watch]`], options: { ...store, watch: flag }, positionals: runId },
   {
     type: 'watch',
-    usage: ['watch [--run-store <directory>] [--tree <directory> | --all] [--since <cursor>] [--heartbeat <seconds>]'],
-    options: { ...store, all: flag, since: text, heartbeat: text },
-    validate: ({ all, tree, heartbeat }) => !(all && tree) &&
-      (heartbeat === undefined || (/^\d{1,4}$/.test(heartbeat) && Number(heartbeat) >= 1 && Number(heartbeat) <= 3600)),
+    usage: ['watch [--run-store <directory>] [--tree <directory> | --all] [--since <cursor>] [--heartbeat <seconds>] [--usage <seconds>]'],
+    options: { ...store, all: flag, since: text, heartbeat: text, usage: text },
+    validate: ({ all, tree, heartbeat, usage }) => !(all && tree) &&
+      [heartbeat, usage].every((value) => value === undefined || (/^\d{1,4}$/.test(value) && Number(value) >= 1 && Number(value) <= 3600)),
   },
   {
     type: 'extend',

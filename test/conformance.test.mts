@@ -85,6 +85,8 @@ runtimeConformance('docker', {
   image: 'busybox:1.37',
   listener: { command: ['httpd', '-f', '-p', '8093'], port: 8093 },
   streams: true,
+  // Some development machines, such as nested ones, have no memory accounting. The CI machines do.
+  measures: process.env['CI'] === 'true',
   engineOptions: { memory: '64m', pidsLimit: 64, tmpfs: { '/scratch-tmp': { size: '1m' } }, stopSignal: 'SIGTERM' },
   unsafeOptions: [
     { privileged: true }, { networkMode: 'host' }, { pid: 'host' }, { ipc: 'host' }, { capAdd: ['SYS_ADMIN'] },
@@ -100,6 +102,8 @@ runtimeConformance('podman', {
   image: 'busybox:1.37',
   listener: { command: ['httpd', '-f', '-p', '8093'], port: 8093 },
   streams: true,
+  // Some development machines, such as nested ones, have no memory accounting. The CI machines do.
+  measures: process.env['CI'] === 'true',
   engineOptions: { memory: '64m', pidsLimit: 64, tmpfs: { '/scratch-tmp': { size: '1m' } }, stopSignal: 'SIGTERM' },
   unsafeOptions: [
     { privileged: true }, { networkMode: 'host' }, { pid: 'host' }, { ipc: 'host' }, { userns: 'keep-id' }, { capAdd: ['SYS_ADMIN'] },

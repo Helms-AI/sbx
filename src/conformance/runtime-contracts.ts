@@ -2,6 +2,7 @@ import type { Readable } from 'node:stream';
 import type { Launch } from '../run/child-protocol.ts';
 import type { ProcessAdapter, ProcessHandle } from '../run/processes.ts';
 import type { WorkloadRequest } from '../run/providers.ts';
+import type { Usage } from '../run/usage.ts';
 
 export type { ProcessHandle };
 export type Kind = 'network' | 'volume' | 'container';
@@ -51,6 +52,8 @@ export interface Engine extends Runtime {
   /** Only an engine that can stream has it. */
   follow?(id: string, expected: Owned, options: { signal: AbortSignal; live: boolean; since?: number },
     write: (stream: 'stdout' | 'stderr', chunk: Buffer) => void): Promise<void>;
+  /** Only an engine that can measure has it. Null for a container that does not run. */
+  usage?(id: string, expected: Owned): Promise<Usage | null>;
   exec(id: string, expected: Owned, argv: string[], options?: { timeoutMs?: number; signal?: AbortSignal }): Promise<Output>;
   forward(id: string, expected: Owned, ports: { target: number; port: number }): Promise<Launch>;
 }
@@ -82,6 +85,7 @@ export interface ContainerOptions extends Options<Engine> {
   engineOptions?: object; unsafeOptions?: object[];
   /** The engine must have `follow` and `attach`. */
   streams?: boolean;
+  measures?: boolean;
 }
 export interface NativeOptions extends Options<Native> { workloads: 'native'; command?: Launch }
 export type RuntimeOptions = ContainerOptions | NativeOptions;

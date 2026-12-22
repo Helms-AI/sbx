@@ -12,6 +12,7 @@ import { failureCode } from './recovery.ts';
 import { publicRun } from './query.ts';
 import { eventLimit, openEvents } from './status.ts';
 import { runVersion, scopedTree } from './store.ts';
+import { usageWatch, type UsageSample } from './usage-watch.ts';
 
 /** One run as the stream reports it. Fields are listed here one by one, so a new summary field stays private. */
 export interface RunView {
@@ -27,6 +28,7 @@ type Change =
   | { type: 'run'; run: RunView }
   | { type: 'event'; run: RunId; event: Data }
   | { type: 'gap'; run: string; reason: GapReason }
+  | UsageSample
   | { type: 'heartbeat' };
 /** Every line carries the cursor that resumes the stream just after it. */
 export type WatchLine = Change & { version: 1; sequence: number; at: string; cursor: string };
@@ -40,6 +42,10 @@ interface Tracked extends Position {
 export interface WatchOptions {
   store: string; tree?: string; all?: boolean; since?: string | undefined; signal?: AbortSignal | undefined;
   write(line: string): void; clock?: () => number; mayBeAbsent?: boolean; pollMs?: number; heartbeatMs?: number;
+  /** Asks each live run what it uses this often. Without it, no run is asked. */
+  usageMs?: number | undefined;
+  /** Whether the reader has fallen behind. Samples wait for it, and only the newest is kept. */
+  behind?: () => boolean;
 }
 
 const cursorLimit = 128 * 1024;
@@ -84,10 +90,11 @@ function decodeCursor(text: string): Cursor {
 const dataOr = (value: unknown, fallback: Data): Data => (isData(value) && value !== undefined && value !== null ? value : fallback);
 
 // Process IDs and container IDs stay out: the stream describes workloads and is no handle on them.
+// Each start of a workload has a new generation.
 function workloadViews(value: unknown): Data {
   if (!value || typeof value !== 'object') return {};
   return Object.fromEntries(Object.entries(value).map(([id, item]: [string, unknown]) =>
-    [id, { generation: item && typeof item === 'object' && 'generation' in item && count(item.generation) ? item.generation : 0 }]));
+    [id, { generation: item && typeof item === 'object' && 'generation' in item && typeof item.generation === 'string' ? item.generation : null }]));
 }
 
 function viewOf(record: RunRecord, now: number): RunView {
@@ -146,7 +153,7 @@ function readAppended(path: string, from: number): Appended {
  * needs just an offset into each one.
  */
 export async function watchRuns({ store: path, tree: input, all = false, since, signal, write, clock = Date.now,
-  mayBeAbsent = false, pollMs = 250, heartbeatMs = 15_000 }: WatchOptions): Promise<void> {
+  mayBeAbsent = false, pollMs = 250, heartbeatMs = 15_000, usageMs, behind = () => false }: WatchOptions): Promise<void> {
   const tree = await scopedTree(input);
   const resume = since === undefined ? undefined : decodeCursor(since);
   const tracked = new Map<RunId, Tracked>();
@@ -263,11 +270,18 @@ export async function watchRuns({ store: path, tree: input, all = false, since, 
     for (const change of [...changes.splice(0, first ? 1 : 0), ...gaps.splice(0), ...changes]) emit(change);
   }
 
-  await pass(true);
-  while (!signal?.aborted) {
-    await delay(pollMs, undefined, { signal }).catch(() => {});
-    if (signal?.aborted) return;
-    await pass(false);
-    if (clock() - written >= heartbeatMs) emit({ change: { type: 'heartbeat' } });
+  const usage = usageMs === undefined ? undefined : usageWatch(usageMs);
+  try {
+    await pass(true);
+    while (!signal?.aborted) {
+      if (store) usage?.ask(store, [...tracked.values()].map(({ record }) => record), clock());
+      await delay(pollMs, undefined, { signal }).catch(() => {});
+      if (signal?.aborted) return;
+      await pass(false);
+      if (!behind()) for (const change of usage?.take() ?? []) emit({ change });
+      if (clock() - written >= heartbeatMs) emit({ change: { type: 'heartbeat' } });
+    }
+  } finally {
+    usage?.close();
   }
 }
