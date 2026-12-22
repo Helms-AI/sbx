@@ -70,7 +70,9 @@ export async function pullImage({ values, reference, launcher, signal, write }: 
 
   await withApprovedPlan(options, authority, async ({ plan }) => {
     const { type } = providers.runtime.instance;
-    const platforms = imagePlatforms(plan, reference, type);
+    // A run in virtual machines also needs the engine image that this release of sbx names. The approval pins the release.
+    const own = reference === providers.records.runtime?.isolation?.engineImage && plan.capabilities.containers.length > 0;
+    const platforms = own ? [undefined] : imagePlatforms(plan, reference, type);
     if (!platforms.length) {
       deny('TRUST_IMAGE', 'No container of the approved plan uses this exact image reference. --profile selects another profile.');
     }

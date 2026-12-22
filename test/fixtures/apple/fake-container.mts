@@ -17,6 +17,7 @@ export interface State {
   busyPorts?: number; pullFails?: string; wide?: boolean; deadEngine?: boolean; tamper?: boolean; failRun?: boolean; garbage?: boolean;
 }
 const file = 'STATE_FILE';
+// eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the test that starts this program writes the file
 const state = JSON.parse(readFileSync(file, 'utf8')) as State;
 const save = () => writeFileSync(file, JSON.stringify(state));
 const argv = process.argv.slice(2);
@@ -25,7 +26,10 @@ save();
 const print = (value: unknown) => process.stdout.write(state.garbage ? '{' : JSON.stringify(value));
 function fail(message: string): never { process.stderr.write('Error: ' + message + '\n'); process.exit(1); }
 const values = (flag: string) => argv.flatMap((item, index) => (argv[index - 1] === flag ? [item] : []));
-const labels = () => Object.fromEntries(values('--label').map((item) => item.split('=') as [string, string]));
+const labels = () => Object.fromEntries(values('--label').map((item): [string, string] => {
+  const [key = '', value = ''] = item.split('=');
+  return [key, value];
+}));
 const last = argv.at(-1) ?? '';
 
 if (state.service !== 'running' && argv[0] !== 'system') fail('XPC connection error: Connection invalid');

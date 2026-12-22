@@ -24,6 +24,12 @@ const isBody = new Ajv().compile<Body>({ type: 'object', required: ['Labels'], p
     PortBindings: { type: 'object', additionalProperties: { type: 'array', items: strings } } } },
 } });
 const isState = new Ajv().compile<State>({ type: 'object', required: ['calls', 'networks', 'machines', 'images'] });
+const isFilters = new Ajv().compile<{ id?: string[]; label?: string[] }>({ type: 'object', additionalProperties: { type: 'array', items: { type: 'string' } } });
+function filtersOf(text: string): { id?: string[]; label?: string[] } {
+  const filters: unknown = JSON.parse(text);
+  assert.ok(isFilters(filters));
+  return filters;
+}
 interface Item { group: string; id: string; state: string; body: Body }
 
 export const busybox = 'sha256:' + 'a'.repeat(64);
@@ -57,7 +63,7 @@ async function dockerEngine(t: TestContext, socket: string) {
       Ports: state !== 'running' ? null : Object.entries(body.HostConfig?.PortBindings ?? {}).map(([key, [binding]]) => ({
         IP: binding?.HostIp, PrivatePort: Number.parseInt(key, 10), Type: key.split('/')[1], PublicPort: faults.port ?? Number(binding?.HostPort) })) });
     if (!item || (item === 'json' && group === 'containers')) {
-      const filters = JSON.parse(url.searchParams.get('filters') ?? '{}') as { id?: string[]; label?: string[] };
+      const filters = filtersOf(url.searchParams.get('filters') ?? '{}');
       const found = list.filter(({ id, body }) => (filters.id ?? [id]).includes(id) &&
         (filters.label ?? []).every((mark) => Object.entries(body.Labels).some((pair) => pair.join('=') === mark))).map(summary);
       return reply(200, group === 'volumes' ? { Volumes: found } : found);

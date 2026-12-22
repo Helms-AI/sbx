@@ -16,7 +16,7 @@ void test('capabilities lists what this version supports without reading a check
   assert.deepEqual([field(result, 'version'), field(result, 'packageVersion')], [1, field(manifest, 'version')]);
   assert.deepEqual(listField(result, 'commands'), commands.list().map(({ type }) => type));
   assert.deepEqual(objectField(result, 'features'), { watch: 1, detach: 1, lifetime: 1, logs: 1, exec: 1, usage: 1, imagePull: 1, signedApproval: 1, machine: 1, isolation: 1 });
-  assert.deepEqual(listField(result, 'runtimes').map((row) => field(row, 'type')), ['docker', 'kubernetes', 'native', 'podman']);
+  assert.deepEqual(listField(result, 'runtimes').map((row) => field(row, 'type')), ['apple', 'docker', 'kubernetes', 'native', 'podman']);
 });
 
 void test('capabilities names every published schema with its version', async () => {

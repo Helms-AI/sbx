@@ -55,7 +55,10 @@ export function openCommand({ container }: Settings, pin: Pin | undefined, { cal
         if (reason === 'absent') return null;
         throw reason === 'stopped' ? stopped() : operation('Apple\'s container refused a read.');
       }
-      try { return JSON.parse(stdout); } catch { throw unexpected(); }
+      try {
+        const reply: unknown = JSON.parse(stdout);
+        return reply;
+      } catch { throw unexpected(); }
     },
     async change(args, message, options) {
       if (await attempt(args, options)) throw operation(message);
@@ -68,7 +71,7 @@ export async function inspectOne(command: Command, args: string[]): Promise<unkn
   const reply = await command.read(args);
   if (reply === null) return null;
   if (!Array.isArray(reply) || reply.length > 1) throw unexpected();
-  const [found]: unknown[] = reply;
+  const found: unknown = reply[0];
   return found ?? null;
 }
 

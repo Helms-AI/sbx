@@ -122,7 +122,7 @@ export function appleBackend(options: Settings = {}, pin?: Pin, limits: Limits =
   async function requireEngineImage(): Promise<void> {
     if (engineHeld) return;
     if (!await variant(engineImage)) {
-      throw new RunError('IMAGE_NOT_LOCAL', `The engine for virtual machines must already be available locally. Run \`container image pull ${engineImage}\`.`);
+      throw new RunError('IMAGE_NOT_LOCAL', `The engine for virtual machines must already be available locally. Run \`sbx image pull ${engineImage}\` for this checkout first.`);
     }
     engineHeld = true;
   }
@@ -234,6 +234,8 @@ export function appleBackend(options: Settings = {}, pin?: Pin, limits: Limits =
     },
     // Apple's command reports no progress that a program can read, so there is one report when it begins.
     async pull({ name, digest }: PullTarget, { signal }, report) {
+      // Without the engine the image is of no use, so that is said before a long download.
+      if (`${name}@${digest}` !== engineImage) await requireEngineImage();
       report({ layers: 0, layersDownloaded: 0, downloadedBytes: 0, totalBytes: null });
       const failed = await command.attempt(['image', 'pull', '--progress', 'none', '--platform', 'linux/arm64', `${name}@${digest}`], { signal, timeoutMs: 3_600_000 });
       if (failed === 'absent') throw new RunError('IMAGE_PULL_FAILED', 'The registry does not hold this image at this digest.');
