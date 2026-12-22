@@ -9,8 +9,9 @@ import type { AppleApi, AppleIntent, NetworkIntent } from '../src/run/apple/cont
 import type { ResourceRequest } from '../src/run/docker-contracts.ts';
 import type { EndpointRequest, Member, WorkloadRequest } from '../src/run/runtime-contracts.ts';
 import { runtimeProviders } from '../src/run/providers.ts';
-import { enrollTrust } from '../src/trust/index.ts';
-import { resolveProviders } from '../src/wiring/index.ts';
+import { createMachine } from '../src/machines/template.ts';
+import { enrollTrust, reviewTrust } from '../src/trust/index.ts';
+import { engineFlags, resolveProviders } from '../src/wiring/index.ts';
 import { objectName } from '../src/run/store.ts';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -302,39 +303,55 @@ void test('an intent that the plan did not make is refused before anything start
 
 const launcher = fileURLToPath(new URL('../bin/sbx.ts', import.meta.url));
 const busyboxReference = `docker.io/library/busybox@${busybox}`;
-async function project(t: TestContext, container: string, instance: object, image = 'busybox:1.37') {
+const web = (image = 'busybox:1.37') => ({ lamp: {
+  run: 'container', workload: { image, endpoint: { port: 8093, scheme: 'http' } },
+  argv: ['httpd', '-f', '-p', '8093', '-h', '/etc'], engineOptions: { apple: { memory: '64m', pidsLimit: 64 } },
+} });
+async function project(t: TestContext, container: string, instance: object, services: object = web()) {
   const base = await realpath(await mkdtemp(join(tmpdir(), 'sbx-apple-')));
   const [tree, store, grants, config] = [join(base, 'tree'), join(base, 'runs'), join(base, 'grants'), join(base, 'config')];
   await Promise.all([tree, store, grants, join(config, 'sbx')].map((path) => mkdir(path, { recursive: true, mode: 0o700 })));
   await writeFile(join(config, 'sbx', 'config.yaml'), JSON.stringify({ apiVersion: 'sbx.config/v1alpha1',
     providers: { vm: { type: 'apple', container } }, bindings: { runtime: 'vm' } }));
-  const overlay = (settings: object) => writeFile(join(tree, 'sandbox.yaml'), JSON.stringify({ apiVersion: 'sandbox/v1alpha2', source: { kind: 'overlay' },
-    instance: settings, services: { lamp: {
-      run: 'container', workload: { image, endpoint: { port: 8093, scheme: 'http' } },
-      argv: ['httpd', '-f', '-p', '8093', '-h', '/etc'], engineOptions: { apple: { memory: '64m', pidsLimit: 64 } },
-    } } }));
+  const overlay = (settings: object) => writeFile(join(tree, 'sandbox.yaml'),
+    JSON.stringify({ apiVersion: 'sandbox/v1alpha2', source: { kind: 'overlay' }, instance: settings, services }));
   await overlay(instance);
-  async function cli(...args: string[]) {
-    const run = ['up', 'trust', 'image'].includes(args[0] ?? '') ? ['--grant-store', grants] : [];
-    const stores = ['trust', 'validate', 'image'].includes(args[0] ?? '') ? [] : ['--run-store', store];
-    const child = spawn(process.execPath, [launcher, ...args.slice(0, 2), '--tree', tree, ...stores, ...run, ...args.slice(2)],
-      { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, XDG_CONFIG_HOME: config } });
+  // `tree` can be another one, such as a machine's.
+  async function cliIn(root: string, ...args: string[]) {
+    const first = args[0] ?? '';
+    const child = spawn(process.execPath, [launcher, ...args.slice(0, 2), '--tree', root,
+      ...(['trust', 'validate', 'image'].includes(first) ? [] : ['--run-store', store]),
+      ...(['up', 'trust', 'image'].includes(first) ? ['--grant-store', grants] : []), ...args.slice(2)],
+    { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, XDG_CONFIG_HOME: config } });
     let [out, err] = ['', ''];
     child.stdout.on('data', (chunk: Buffer) => { out += chunk.toString(); });
     child.stderr.on('data', (chunk: Buffer) => { err += chunk.toString(); });
     await once(child, 'close');
     return { code: child.exitCode, out, err };
   }
-  const approve = async () => {
-    const review = await cli('trust', 'review');
+  const approve = async (root = tree) => {
+    const review = await cliIn(root, 'trust', 'review');
     assert.equal(review.code, 0, review.err);
     // `trust enroll` asks a person at a terminal. The library takes the same review.
-    const { records } = await resolveProviders({ tree, configHome: config });
-    await enrollTrust({ tree }, { launcher, grantStore: grants, providers: records }, textField(json(review.out), 'reviewId'));
+    const { records } = await resolveProviders({ tree: root, configHome: config });
+    await enrollTrust({ tree: root }, { launcher, grantStore: grants, providers: records }, textField(json(review.out), 'reviewId'));
     return json(review.out);
   };
-  t.after(() => rm(base, { recursive: true, force: true }));
-  return { base, tree, store, cli, approve, overlay };
+  // Hooks run in the order they were added, so one hook ends every run before it removes the journals.
+  t.after(async () => {
+    for (const file of (await readdir(store)).filter((name) => /^[0-9a-f-]{36}\.json$/.test(name))) {
+      const record = json(await readFile(join(store, file), 'utf8'));
+      if (field(record, 'status') !== 'stopped') await cliIn(textField(record, 'tree'), 'down', textField(record, 'id'));
+    }
+    await rm(base, { recursive: true, force: true });
+  });
+  const cli = (...args: string[]) => cliIn(tree, ...args);
+  const up = async (root = tree) => {
+    const started = await cliIn(root, 'up', '--detach');
+    assert.equal(started.code, 0, started.err);
+    return { id: textField(json(started.out), 'id'), ready: json(started.out) };
+  };
+  return { base, tree, store, cli, cliIn, approve, overlay, up };
 }
 
 void test('the review shows how containers share machines, and a mode the engine lacks is refused', async (t) => {
@@ -350,81 +367,147 @@ void test('the review shows how containers share machines, and a mode the engine
   assert.notEqual(field(declared, 'reviewId'), field(review, 'reviewId'));
   assert.equal((await p.cli('validate')).code, 0);
   await p.overlay({ ttlSeconds: 60, isolation: 'vm-per-container' });
-  const refused = await p.cli('validate');
-  assert.notEqual(refused.code, 0);
-  assert.match(refused.out + refused.err, /PROVIDER_CAPABILITY/);
+  await p.approve();
+  for (const command of [['validate'], ['up', '--detach']]) {
+    const refused = await p.cli(...command);
+    assert.notEqual(refused.code, 0);
+    assert.match(refused.out + refused.err, /PROVIDER_CAPABILITY/);
+  }
+  // Nothing was started, and nothing was recorded.
+  assert.deepEqual([(await f.read()).networks, (await readdir(p.store)).filter((name) => name.endsWith('.json'))], [{}, []]);
 });
 
-void test('image pull gets the engine image first, and only images of the approved plan', async (t) => {
+void test('an engine without virtual machines never runs a plan that asks for one', async (t) => {
   const f = await appleService(t);
-  const p = await project(t, f.container, { ttlSeconds: 60 }, busyboxReference);
+  const p = await project(t, f.container, { isolation: 'shared-vm' });
+  // The socket leads nowhere: the refusal comes before the engine is asked anything.
+  const socket = join(p.base, 'none');
+  const { records } = await resolveProviders({ tree: p.tree, configHome: join(p.base, 'config'), flags: engineFlags({ 'docker-socket': socket }) });
+  const authority = { launcher, grantStore: join(p.base, 'grants'), providers: records };
+  await enrollTrust({ tree: p.tree }, authority, (await reviewTrust({ tree: p.tree }, authority)).reviewId);
+  const refused = await p.cli('up', '--detach', '--docker-socket', socket);
+  assert.notEqual(refused.code, 0);
+  assert.match(refused.err, /PROVIDER_CAPABILITY/);
+});
+
+void test('without the engine image, a pull says so before it downloads anything else', async (t) => {
+  const f = await appleService(t);
+  await f.update({ images: {} });
+  const engine = f.open();
+  const [name = '', digest = ''] = engineImage.split('@');
+  const pull = (target: { name: string; digest: string }) => engine.pull(target, { signal: new AbortController().signal }, () => {});
+  await assert.rejects(pull({ name: 'docker.io/library/busybox', digest: busybox }), { code: 'IMAGE_NOT_LOCAL', message: new RegExp(`sbx image pull ${engineImage}`) });
+  assert.equal((await f.read()).calls.filter(({ argv }) => argv[1] === 'pull').length, 0);
+  await pull({ name, digest });
+  await pull({ name: 'docker.io/library/busybox', digest: busybox });
+  assert.equal((await f.read()).calls.filter(({ argv }) => argv[1] === 'pull').length, 2);
+});
+
+// The command itself opens the engine, which exists only on a Mac with Apple silicon.
+const mac = { skip: `${process.platform}/${process.arch}` !== 'darwin/arm64' && 'needs a Mac with Apple silicon' };
+void test('image pull takes the engine image and the images of the approved plan, and no other', mac, async (t) => {
+  const f = await appleService(t);
+  const p = await project(t, f.container, { ttlSeconds: 60 }, web(busyboxReference));
   await p.approve();
   await f.update({ images: {} });
-  // The workload's image alone could not run, so the answer names what is missing before a download.
-  const early = await p.cli('image', 'pull', busyboxReference);
-  assert.match(early.err, /IMAGE_NOT_LOCAL/);
-  assert.ok(early.err.includes(`sbx image pull ${engineImage}`));
   for (const reference of [engineImage, busyboxReference]) {
     const pulled = await p.cli('image', 'pull', reference);
     assert.equal(pulled.code, 0, pulled.err);
     const line = json(pulled.out.trim().split('\n').at(-1) ?? '');
     assert.deepEqual([field(line, 'type'), field(line, 'reference'), field(line, 'pulled')], ['result', reference, true]);
   }
-  const { calls } = await f.read();
-  assert.equal(calls.filter(({ argv }) => argv[1] === 'pull').length, 2);
   assert.match((await p.cli('image', 'pull', 'docker.io/library/other@' + busybox)).err, /TRUST_IMAGE/);
 });
 
 // The tests below start real virtual machines. See test/conformance.test.mts for what they need.
 const real = { skip: process.env['SBX_TEST_APPLE'] !== '1' && 'set SBX_TEST_APPLE=1 to use Apple\'s container on this Mac', timeout: 240_000 };
-void test('two sandboxes run in machines that cannot reach each other, and a crash leaves nothing after gc', real, async (t) => {
-  const command = process.env['SBX_TEST_CONTAINER'] ?? '/usr/local/bin/container';
-  const p = await project(t, command, { ttlSeconds: 600 });
-  await p.approve();
-  const runs = [];
-  for (let index = 0; index < 2; index++) {
-    const up = await p.cli('up', '--detach');
-    assert.equal(up.code, 0, up.err);
-    const ready = json(up.out);
-    const id = textField(ready, 'id');
-    t.after(() => p.cli('down', id));
-    const [host, port] = [field(ready, 'endpoints', 0, 'host'), Number(field(ready, 'endpoints', 0, 'port'))];
-    assert.equal(host, '127.0.0.1');
-    assert.equal((await fetch(`http://127.0.0.1:${port}/hostname`)).status, 200);
-    const status = await p.cli('status', id);
-    assert.match(status.out, /"isolation": ?"shared-vm"/);
-    runs.push({ id, port });
-  }
-  const [first, second] = runs;
-  assert.ok(first && second);
-  const inside = (id: string, script: string) => p.cli('exec', id, '--workload', 'lamp', '--', 'sh', '-c', script);
-  assert.equal((await inside(first.id, 'cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/pids.max')).out, '67108864\n64\n');
-  // Every address of the second machine and the gateways that this one can name. Only its own service may answer.
+const command = process.env['SBX_TEST_CONTAINER'] ?? '/usr/local/bin/container';
+const output = async (program: string, ...args: string[]) => {
+  const child = spawn(program, args, { stdio: ['ignore', 'pipe', 'ignore'] });
+  let text = '';
+  child.stdout.on('data', (chunk: Buffer) => { text += chunk.toString(); });
+  await once(child, 'close');
+  return text;
+};
+const realEngine = (t: TestContext) => {
   const engine = runtimeProviders.get('apple').open({ container: command });
   t.after(() => { if ('close' in engine) engine.close(); });
   assert.ok('find' in engine);
-  const other = await engine.find('network', { 'io.sandbox.run': second.id });
-  assert.equal(other.length, 1);
-  const show = spawn(command, ['inspect', other[0]?.id ?? ''], { stdio: ['ignore', 'pipe', 'ignore'] });
-  let shown = '';
-  show.stdout.on('data', (chunk: Buffer) => { shown += chunk.toString(); });
-  await once(show, 'close');
-  const address = String(field(json(shown), 0, 'status', 'networks', 0, 'ipv4Address')).split('/')[0];
-  assert.match(address ?? '', /^192\.168\./);
-  const reached = await inside(first.id, `for p in 20000 20001 2375 ${second.port}; do nc -z -w 2 ${address} $p && echo open $p; done; true`);
-  assert.equal(reached.out, '');
+  return engine;
+};
+const nothingLeft = async (engine: ReturnType<typeof realEngine>, id: string) => {
+  for (const kind of ['container', 'volume', 'network'] as const) assert.deepEqual(await engine.find(kind, { 'io.sandbox.run': id }), [], kind);
+};
 
-  // The supervisor of the first run is killed outright. Its machine is still there until gc settles the run.
-  const record = json(await readFile(join(p.store, first.id + '.json'), 'utf8'));
-  assert.equal(field(record, 'status'), 'ready');
-  const listed = spawn('pgrep', ['-f', p.store], { stdio: ['ignore', 'pipe', 'ignore'] });
-  let pids = '';
-  listed.stdout.on('data', (chunk: Buffer) => { pids += chunk.toString(); });
-  await once(listed, 'close');
-  for (const pid of pids.split('\n').filter(Boolean)) process.kill(Number(pid), 'SIGKILL');
-  for (const { id } of runs) {
-    const down = await p.cli('down', id);
-    assert.equal(down.code, 0, down.err);
-    for (const kind of ['container', 'volume', 'network'] as const) assert.deepEqual(await engine.find(kind, { 'io.sandbox.run': id }), []);
+void test('two sandboxes run in machines that cannot reach each other, and gc removes the one whose supervisor was killed', real, async (t) => {
+  const p = await project(t, command, { ttlSeconds: 600 });
+  await p.approve();
+  const engine = realEngine(t);
+  const start = async () => {
+    const { id, ready } = await p.up();
+    const [host, port] = [field(ready, 'endpoints', 0, 'host'), Number(field(ready, 'endpoints', 0, 'port'))];
+    assert.equal(host, '127.0.0.1');
+    assert.equal((await fetch(`http://127.0.0.1:${port}/hostname`)).status, 200);
+    assert.match((await p.cli('status', id)).out, /"isolation": ?"shared-vm"/);
+    const [machine] = await engine.find('network', { 'io.sandbox.run': id });
+    const address = String(field(json(await output(command, 'inspect', machine?.id ?? '')), 0, 'status', 'networks', 0, 'ipv4Address')).split('/')[0] ?? '';
+    assert.match(address, /^192\.168\./);
+    return { id, port, address };
+  };
+  const [first, second] = [await start(), await start()];
+  const inside = (id: string, script: string) => p.cli('exec', id, '--workload', 'lamp', '--', 'sh', '-c', script);
+  assert.equal((await inside(first.id, 'cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/pids.max')).out, '67108864\n64\n');
+
+  // The same probe reaches the first machine's own address, so silence from the second one means something.
+  const probe = async (address: string) => {
+    const { code: exit, out, err } = await inside(first.id, `for p in 20000 20001 2375; do nc -z -w 3 ${address} $p && echo open $p; done; echo done`);
+    assert.equal(exit, 0, err);
+    return out.trim().split('\n');
+  };
+  assert.deepEqual(await probe(first.address), ['open 20000', 'done']);
+  assert.deepEqual(await probe(second.address), ['done']);
+
+  const pids = (await output('pgrep', '-f', `up .*${p.store}`)).split('\n').filter(Boolean).map(Number);
+  assert.ok(pids.length >= 2, 'both supervisors run');
+  for (const pid of pids) process.kill(pid, 'SIGKILL');
+  assert.equal((await engine.find('network', { 'io.sandbox.run': first.id })).length, 1);
+  const collected = await p.cli('gc', '--apply');
+  assert.equal(collected.code, 0, collected.err);
+  for (const { id } of [first, second]) await nothingLeft(engine, id);
+});
+
+void test('the containers of one sandbox share a machine, its network and a volume', real, async (t) => {
+  const p = await project(t, command, { ttlSeconds: 600, isolation: 'shared-vm' }, {
+    lamp: { run: 'container', workload: { image: 'busybox:1.37', endpoint: { port: 8093, scheme: 'http' }, storage: [{ source: 'paper', target: '/www' }],
+      probe: { kind: 'argv', argv: ['test', '-f', '/www/index.html'] } },
+    argv: ['sh', '-c', 'echo lit > /www/index.html; exec httpd -f -p 8093 -h /www'], engineOptions: { apple: { memory: '64m' } } },
+    moth: { run: 'container', workload: { image: 'busybox:1.37', needs: ['lamp'], storage: [{ source: 'paper', target: '/seen', readOnly: true }] },
+      argv: ['sleep', '600'] },
+  });
+  await p.approve();
+  const engine = realEngine(t);
+  const { id } = await p.up();
+  assert.equal((await engine.find('network', { 'io.sandbox.run': id })).length, 1);
+  const seen = await p.cli('exec', id, '--workload', 'moth', '--', 'sh', '-c', 'cat /seen/index.html; wget -qO- http://lamp:8093/');
+  assert.deepEqual([seen.code, seen.out], [0, 'lit\nlit\n'], seen.err);
+  const down = await p.cli('down', id);
+  assert.equal(down.code, 0, down.err);
+  await nothingLeft(engine, id);
+});
+
+const realBusybox = 'docker.io/library/busybox@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028';
+void test('a blank machine runs from its template, and a command runs in it', real, async (t) => {
+  const p = await project(t, command, { ttlSeconds: 600 });
+  const { tree } = await createMachine({ store: join(p.base, 'machines'), name: 'blank', image: realBusybox });
+  await p.approve(tree);
+  for (const reference of [engineImage, realBusybox]) {
+    const pulled = await p.cliIn(tree, 'image', 'pull', reference);
+    assert.equal(pulled.code, 0, pulled.err);
   }
+  const { id } = await p.up(tree);
+  const ran = await p.cliIn(tree, 'exec', id, '--workload', 'machine', '--', 'sh', '-c', 'uname -sm; cat /sys/fs/cgroup/memory.max');
+  assert.deepEqual([ran.code, ran.out], [0, 'Linux aarch64\n2147483648\n'], ran.err);
+  const down = await p.cliIn(tree, 'down', id);
+  assert.equal(down.code, 0, down.err);
+  await nothingLeft(realEngine(t), id);
 });

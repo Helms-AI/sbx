@@ -139,6 +139,12 @@ void test('an image that a plug-in or a build supplies is not one to pull', () =
   assert.deepEqual(imagePlatforms({ capabilities: { containers }, workloads }, reference, 'docker'), [undefined, 'linux/amd64']);
   assert.deepEqual(imagePlatforms({ capabilities: { containers }, workloads }, reference, 'podman'), [undefined]);
   assert.deepEqual(imagePlatforms({ capabilities: { containers: containers.slice(0, 2) }, workloads }, reference, 'docker'), []);
+  // Virtual machines start from an image of sbx's own, which no container names. Any other reference still needs one.
+  const engineImage = 'example.test/engine@' + digest;
+  assert.deepEqual(imagePlatforms({ capabilities: { containers }, workloads }, engineImage, 'apple', engineImage), [undefined]);
+  assert.deepEqual(imagePlatforms({ capabilities: { containers: [] }, workloads: [] }, engineImage, 'apple', engineImage), []);
+  assert.deepEqual(imagePlatforms({ capabilities: { containers }, workloads }, engineImage, 'docker'), []);
+  assert.deepEqual(imagePlatforms({ capabilities: { containers }, workloads }, 'example.test/other@' + digest, 'apple', engineImage), []);
 });
 
 void test('the platform a workload asks for is pulled, even when the engine holds the digest', async (t) => {

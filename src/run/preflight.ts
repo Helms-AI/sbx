@@ -87,6 +87,13 @@ export function prepareRuntime(plan: Plan, executables: ApprovedPlan['executable
       }
     }
   }
+  // An engine without the machines a plan asks for would run its containers with less separation than was approved.
+  const isolation = plan.capabilities.network?.isolation;
+  const contained = scheduled.find(({ run }) => run === 'container');
+  if (isolation && contained && !supports(engine, isolation)) {
+    throw new RunError('PROVIDER_CAPABILITY', `The ${engine?.type ?? 'container'} engine cannot provide "${isolation}", which this plan asks for.`,
+      { location: contained.location });
+  }
   const usesHostProcesses = scheduled.some(({ run }) => run === 'native') ||
     plan.instance.listeners.some(({ tls }) => tls !== 'off' && tls.provider) || plan.checks.some(({ argv }) => argv);
   if (usesHostProcesses && !['darwin', 'linux'].includes(process.platform)) {
