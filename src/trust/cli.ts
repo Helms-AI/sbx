@@ -5,8 +5,12 @@ type Result = Review | Enrollment | Revocation | Approval;
 import { createInterface } from 'node:readline';
 import { defaultGrantStore } from '../stores.ts';
 import { resolveProviders } from '../wiring/index.ts';
-import { checkTrust, enrollTrust, reviewTrust, revokeTrust } from './index.ts';
+import { openGrantStore } from '../store/index.ts';
+import { addApprover, listApprovers, readKeyFile, readPublicKey, removeApprover, type Approver } from './approvers.ts';
+import { checkTrust, enrollSigned, enrollTrust, reviewTrust, revokeTrust } from './index.ts';
 import { deny } from './identity.ts';
+import { approvalLimit } from './signed.ts';
+import { readText } from '../files.ts';
 
 async function operatorInput(prompt: string): Promise<string> {
   if (!process.stdin.isTTY) deny('TRUST_OPERATOR_REQUIRED', 'Grant changes require an operator terminal.');
@@ -20,10 +24,49 @@ async function operatorInput(prompt: string): Promise<string> {
   }
 }
 
+async function readApprovalText(path: string): Promise<string> {
+  const refuse = () => deny('TRUST_APPROVAL_INVALID', 'Could not read the signed approval.');
+  if (path !== '-') return readText(path, approvalLimit).catch(refuse);
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of process.stdin) {
+    if (!Buffer.isBuffer(chunk)) return refuse();
+    size += chunk.length;
+    if (size > approvalLimit) return refuse();
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+export interface ApproverReport { version: 1; approvers: Approver[]; removed?: string }
+
+/** Registers, lists and removes the apps whose signature may approve a plan. Changes need a person at a terminal. */
+export async function approverCommand(action: 'add' | 'ls' | 'remove', subject: string,
+  { 'grant-store': path = defaultGrantStore(), key }: Pick<Values, 'grant-store' | 'key'>): Promise<ApproverReport> {
+  const store = await openGrantStore(path, []);
+  if (action === 'add') {
+    const publicKey = await readKeyFile(key ?? '');
+    const { fingerprint } = readPublicKey(publicKey);
+    // Typed from the app, so that a key file someone swapped is noticed.
+    const shown = await operatorInput(`"${subject}" will be able to approve plans without this terminal.\n` +
+      'Paste the key fingerprint that the app shows: ');
+    if (shown.toLowerCase() !== fingerprint) deny('TRUST_APPROVER_KEY', 'The key file does not hold the key that the app shows.');
+    await addApprover(store, subject, publicKey, Date.now());
+  }
+  if (action === 'remove') {
+    if (await operatorInput('Type remove to stop this app from approving plans: ') !== 'remove') {
+      deny('TRUST_OPERATOR_REQUIRED', 'Removal requires explicit confirmation.');
+    }
+    await removeApprover(store, subject);
+    return { version: 1, approvers: await listApprovers(store), removed: subject };
+  }
+  return { version: 1, approvers: await listApprovers(store) };
+}
+
 export async function trustCommand(action: Action, options: Values, launcher?: string): Promise<Result> {
   const {
     'grant-store': grantStore = defaultGrantStore(), 'plugin-store': pluginStore, 'linked-root': linkedRoots,
-    'exec-dir': executableDirs, ...plan
+    'exec-dir': executableDirs, approval, ...plan
   } = options;
   const authority: Authority = { grantStore, pluginStore, linkedRoots, executableDirs, launcher };
   // A grant covers the providers this machine binds for the tree, as `up` will resolve them.
@@ -38,6 +81,7 @@ export async function trustCommand(action: Action, options: Values, launcher?: s
     case 'check':
       return checkTrust(plan, authority);
     case 'enroll': {
+      if (approval !== undefined) return enrollSigned(plan, authority, await readApprovalText(approval));
       const reviewId = await operatorInput('Paste the review ID to enroll this checkout family: ');
       return enrollTrust(plan, authority, reviewId);
     }

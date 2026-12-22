@@ -17,7 +17,7 @@ import { RunError } from '../src/run/errors.ts';
 
 const project = fileURLToPath(new URL('../', import.meta.url));
 const bin = join(project, 'bin', 'sbx.ts');
-const names = ['inventory', 'doctor', 'validate', 'plan', 'init', 'trust', 'up', 'ls', 'status', 'watch', 'extend', 'check', 'logins', 'logs', 'down', 'gc', 'exec', 'image', 'volume',
+const names = ['inventory', 'doctor', 'validate', 'plan', 'init', 'trust', 'approver', 'up', 'ls', 'status', 'watch', 'extend', 'check', 'logins', 'logs', 'down', 'gc', 'exec', 'image', 'volume',
   'recipes', 'providers', 'config', 'detect', 'plugin', 'spi', 'capabilities'];
 
 const help = `Usage:
@@ -31,11 +31,17 @@ const help = `Usage:
   sbx init [--write] [--tree <directory>] [--compose <file>] [--config <file>] [--profile <name>]
   sbx init --detect [--write] [--tree <directory>] [--app <directory>] [--env-templates] [--profile <name>]
       [--docker-socket <path>] [--suggest [--suggest-file <pattern>]...]
-  sbx trust <review|enroll> [--grant-store <directory>] [--tree <directory>] [--compose <file>]
+  sbx trust review [--grant-store <directory>] [--tree <directory>] [--compose <file>]
       [--config <file>] [--profile <name>] [--input <name=value>]... [--linked-root <directory>]... [--exec-dir <directory>]...
+  sbx trust enroll [--grant-store <directory>] [--tree <directory>] [--compose <file>]
+      [--config <file>] [--profile <name>] [--input <name=value>]... [--linked-root <directory>]... [--exec-dir <directory>]...
+      [--approval <file|->]
   sbx trust check [--grant-store <directory>] [--tree <directory>] [--compose <file>]
       [--config <file>] [--profile <name>] [--input <name=value>]...
   sbx trust revoke [--grant-store <directory>] [--tree <directory>]
+  sbx approver add <name> --key <public-key-file> [--grant-store <directory>]
+  sbx approver ls [--grant-store <directory>]
+  sbx approver remove <fingerprint> [--grant-store <directory>]
   sbx up [--grant-store <directory>] [--run-store <directory>] [--tree <directory>] [--compose <file>]
       [--config <file>] [--profile <name>] [--input <name=value>]... [--docker-socket <path>] [--seed <number>]
       [--ttl <seconds>] [--detach]
@@ -88,7 +94,7 @@ async function run<P, R extends object | undefined>(registry: Commands<P, R>, ..
 void test('the registry lists the built-in commands, each with its own flags, usage and execution', () => {
   assert.deepEqual(commands.list().map(({ type }) => type), names);
   assert.deepEqual(commands.types(), [...names].sort());
-  assert.equal(builtinCommands.length, 26);
+  assert.equal(builtinCommands.length, 27);
   const fallbacks = Object.values(failures);
   for (const command of commands.list()) {
     assert.equal(commands.get(command.type), command);
@@ -151,7 +157,7 @@ void test('each command rejects flags, positionals and values outside its own ru
     ['init', '--explain'], ['inventory', '--config', 'sandbox.yaml'], ['inventory', '--profile', 'dev'],
     ['validate', '--docker-socket', 'docker.sock'], ['validate', '--grant-store', 'grants'], ['validate', '--seed', '5'],
     ['recipes', '--compose', 'compose.yaml'], ['recipes', '--config', 'sandbox.yaml'],
-    ['trust'], ['trust', 'grant'], ['trust', 'review', 'extra'], ['trust', 'check', '--linked-root', 'roots'],
+    ['trust'], ['trust', 'grant'], ['trust', 'review', 'extra'], ['trust', 'review', '--approval', '-'], ['trust', 'check', '--approval', '-'], ['approver'], ['approver', 'add', 'x'], ['approver', 'add', '--key', 'k'], ['approver', 'ls', 'x'], ['approver', 'remove'], ['approver', 'remove', 'x', '--key', 'k'], ['approver', 'ls', '--acp', '--prompt', 'filter'], ['trust', 'check', '--linked-root', 'roots'],
     ['trust', 'revoke', '--exec-dir', 'bin'], ['trust', 'revoke', '--profile', 'dev'], ['trust', 'review', '--run-store', 'runs'],
     ['up', 'a'.repeat(8)], ['up', '--seed', 'five'], ['up', '--seed', '1.5'], ['up', '--seed', '9007199254740992'], ['up', '--apply'],
     ['ls', '--all', '--tree', 'tree'], ['ls', '--compose', 'compose.yaml'], ['ls', '--docker-socket', 'docker.sock'],

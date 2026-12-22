@@ -1,0 +1,30 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://sbx.helms.ai/schema/approval-v1.json",
+  "title": "sbx signed approval",
+  "description": "What a registered host app hands to `sbx trust enroll --approval`. The payload is signed as bytes: sbx verifies the bytes it receives and never rebuilds them.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "approver", "payload", "signature"],
+  "properties": {
+    "version": { "const": 1 },
+    "approver": { "description": "SHA-256 of the DER form of the public key (SPKI), in lowercase hex.", "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "payload": { "description": "Base64 of the exact signed bytes: the UTF-8 JSON of #/definitions/payload.", "type": "string", "maxLength": 4096, "pattern": "^[A-Za-z0-9+/]+={0,2}$" },
+    "signature": { "description": "Base64 of the DER form of an ECDSA P-256 signature over the SHA-256 of the payload bytes.", "type": "string", "maxLength": 128, "pattern": "^[A-Za-z0-9+/]+={0,2}$" }
+  },
+  "definitions": {
+    "payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "purpose", "reviewId", "project", "nonce", "expiresAt"],
+      "properties": {
+        "version": { "const": 1 },
+        "purpose": { "const": "sbx-trust-approval" },
+        "reviewId": { "description": "`reviewId` of the `sbx trust review` that the person saw.", "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "project": { "description": "`project` of the same review.", "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "nonce": { "description": "At least 128 random bits, never used before.", "type": "string", "pattern": "^[A-Za-z0-9_-]{22,128}$" },
+        "expiresAt": { "description": "UTC, at most ten minutes ahead.", "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,3})?Z$" }
+      }
+    }
+  }
+}

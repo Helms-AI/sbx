@@ -21,7 +21,9 @@ import {
   deny, digest, executableIdentity, identifyCheckout, outsideCheckouts, ownedDirectory, resolveExecutableDirectory,
   sameIdentity, verifyLocation,
 } from './identity.ts';
+import { useOnce } from './approvers.ts';
 import { packageHash } from './package.ts';
+import { readApproval } from './signed.ts';
 import { openGrantStore as openStore, readGrant, removeGrant, saveGrant } from '../store/index.ts';
 
 const version = 1;
@@ -161,7 +163,7 @@ export async function reviewTrust(options: PlanRequest, authority: Authority): P
   const { tree, policy, providers, reviewId } = await prepareReview(options, authority);
   const rendered = policy.capabilities.find(({ kind }) => kind === 'frontend');
   return {
-    version, reviewId, tree: tree.root, family: policy.family, launcher: policy.launcher,
+    version, reviewId, project: digest(policy.family), tree: tree.root, family: policy.family, launcher: policy.launcher,
     // Says up front that the configuration under review is an evaluator's output, and which evaluator.
     ...(rendered && { frontend: { type: rendered.id, ...rendered.scope } }),
     linkedRoots: policy.linkedRoots, executableDirs: policy.executableDirs, grantStore: policy.store.path,
@@ -179,6 +181,27 @@ export async function enrollTrust(options: PlanRequest, authority: Authority, ap
   }
   await saveGrant(store, policy, reviewId);
   return { version, tree: tree.root, grantId: reviewId, enrolled: true };
+}
+
+/**
+ * Enrolls the plan that a registered app approved with its signature. The approval names one review of one project,
+ * works once and expires. It is used up just before the grant is saved, so a crash between the two leaves no grant.
+ */
+export async function enrollSigned(options: PlanRequest, authority: Authority, approval: string,
+  clock: () => number = Date.now): Promise<Enrollment> {
+  const located = await locate(options.tree, authority);
+  const signed = await readApproval(located.store, approval, clock());
+  const { tree, store, policy, reviewId } = await prepareReview(options, authority);
+  if (!sameIdentity(store, located.store)) deny('TRUST_STORE', 'The grant store changed during enrollment.');
+  if (signed.project !== digest(policy.family)) deny('TRUST_APPROVAL_PROJECT', 'The signed approval is for another project.');
+  if (signed.reviewId !== reviewId) {
+    deny('TRUST_REVIEW_CHANGED', 'The approval does not match this review. Review the current plan before enrolling.');
+  }
+  signed.requireFresh(clock());
+  const { name, fingerprint } = signed.approver;
+  await useOnce(store, { fingerprint, nonce: signed.nonce, expiresAt: signed.expiresAt }, clock());
+  await saveGrant(store, policy, reviewId);
+  return { version, tree: tree.root, grantId: reviewId, enrolled: true, approvedBy: { name, fingerprint } };
 }
 
 export async function revokeTrust(path: string | undefined, authority: Authority): Promise<Revocation> {

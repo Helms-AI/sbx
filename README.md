@@ -152,7 +152,7 @@ npm install -g https://github.com/Helms-AI/sbx/releases/download/v0.1.0/ryanhelm
 These commands install the latest full release. This README also covers commands
 that so far ship only in the `0.2.0-alpha.1` pre-release: `watch --all`,
 `capabilities`, `up --ttl`, `up --detach`, `extend`, `logs --follow` and `exec`.
-`watch --usage` and `image pull` are not in a release yet.
+`watch --usage`, `image pull` and signed approvals are not in a release yet.
 To try them, install the pre-release instead:
 
 ```sh
@@ -332,7 +332,8 @@ A review lists these capability kinds: `lifetime`, `network`, `alias`,
 Inspect the capability summary and the selected manifest and profile before
 entering the review ID at the enrollment prompt. Enrollment recompiles the plan
 and requires the current review ID. Repeating enrollment replaces the grant for
-that family with the newly reviewed scope. Revocation asks for confirmation and
+that family with the newly reviewed scope. A host app that a person registered can
+[approve with a signature](#signed-approval) instead. Revocation asks for confirmation and
 works even if the manifest has become invalid.
 
 Omit `--linked-root` for a plain directory or a Git enrollment limited to the
@@ -1150,7 +1151,9 @@ operator prompts also go to stderr. `sbx --help` prints the usage, and
 | `init --detect [--write] [--tree] [--app] [--env-templates] [--profile] [--docker-socket] [--suggest [--suggest-file]...]` | Drafts a `sandbox/v1alpha2` overlay from detected facts and a scan of the machine. `--write` creates `.sbx/sandbox.yaml`. | `sbx init --detect --tree test/fixtures/detect/worked` |
 | `trust review` and `trust enroll [--grant-store] [--tree] [--compose] [--config] [--profile] [--linked-root]... [--exec-dir]...` | Reviews the plan's capabilities. Enrolls a grant after a person pastes the review ID. | `sbx trust review --tree "$checkout" --exec-dir "$tool_bin"` |
 | `trust check [--grant-store] [--tree] [--compose] [--config] [--profile]` | Checks the plan against the grant, without a terminal. | `sbx trust check --tree "$checkout"` |
+| `trust enroll --approval <file\|-> [enroll flags]` | Enrolls with the [signed approval](#signed-approval) of a registered app, without a terminal. | `sbx trust enroll --tree "$checkout" --approval -` |
 | `trust revoke [--grant-store] [--tree]` | Removes the grant after a typed confirmation. | `sbx trust revoke --tree "$checkout"` |
+| `approver add <name> --key <file>`, `approver ls`, `approver remove <fingerprint>` | Registers, lists and removes the apps that may approve plans. `add` and `remove` need a terminal. | `sbx approver add Workshop --key workshop.pem` |
 | `up [--grant-store] [--run-store] [--tree] [--compose] [--config] [--profile] [--docker-socket] [--seed <number>] [--ttl <seconds>] [--detach]` | Checks the grant, starts the run and supervises it in the foreground, or in the background with `--detach`. | `sbx up --tree "$checkout" --seed 42` |
 | `ls [--run-store] [--tree \| --all]` | Lists the runs of a tree, or of the whole store. | `sbx ls --all` |
 | `status [<run-id>] [--run-store] [--tree] [--watch]` | Prints the stored and the live summary of a run. `--watch` prints its events as JSON lines. | `sbx status --watch --tree "$checkout"` |
@@ -1281,6 +1284,51 @@ stable denial code on stderr. Success exits 0 and an approval denial exits 2.
 Grants are tied to the machine’s store and checkout identities, so provision
 them where the checks will run. `trust check` performs preflight only. The
 execution layer must check again immediately before effects.
+
+#### Signed approval
+
+A host app can approve a plan with its own prompt, such as Touch ID, in place of
+the terminal. First a person registers the app's public key, once, in a terminal:
+
+```sh
+sbx approver add Workshop --key workshop.pem
+```
+
+sbx asks for the key fingerprint that the app shows, and stops if the key file
+holds another key. The key is a P-256 public key in PEM form. Its fingerprint is
+the SHA-256 of its DER form (SPKI) in lowercase hex.
+
+For each approval, the app then does this:
+
+1. Runs `sbx trust review` itself and shows the person the capabilities.
+2. Builds the payload from that review, with a new random `nonce` and an expiry at
+   most ten minutes ahead:
+
+   ```json
+   {"version":1,"purpose":"sbx-trust-approval","reviewId":"…","project":"…","nonce":"…","expiresAt":"2026-12-22T21:35:00Z"}
+   ```
+
+3. Asks the person to confirm, and signs the UTF-8 bytes of the payload with ECDSA
+   over SHA-256. In CryptoKit that is `signature(for:)` and its `derRepresentation`.
+4. Passes the result to `sbx trust enroll --approval -`, with the same flags as the
+   review:
+
+   ```json
+   {"version":1,"approver":"<fingerprint>","payload":"<base64 of the signed bytes>","signature":"<base64 of the DER signature>"}
+   ```
+
+Both formats are in [`schema/approval-v1.json`](schema/approval-v1.json). sbx
+compiles the plan again. It refuses an approval that was altered, has expired,
+was used before, comes from an unregistered key, or names another project or
+review. The review ID alone approves nothing.
+
+- **sbx sees a signature, not a person.** The app must keep its key where every
+  signature needs the person, such as the Secure Enclave with user presence.
+- **Removing an app stops new approvals only.** Grants it approved stay until
+  `sbx trust revoke`, which always needs a terminal.
+- **It has the same limit as every approval.** Code with unrestricted access to
+  your account can still change the grant store or drive a terminal. See
+  [The safety model](#the-safety-model).
 
 ### `up`, `ls`, `check`, `logs` and `logins`
 
@@ -3157,8 +3205,14 @@ Every trust denial exits 2.
 | Code | Meaning |
 | --- | --- |
 | `TRUST_NOT_ENROLLED` | No grant covers this checkout family. |
-| `TRUST_OPERATOR_REQUIRED` | `enroll` or `revoke` ran without a terminal, or without the typed confirmation. |
-| `TRUST_REVIEW_CHANGED` | The pasted review ID does not match the current plan. Review again. |
+| `TRUST_OPERATOR_REQUIRED` | `trust enroll` without `--approval`, `trust revoke`, `approver add` or `approver remove` ran without a terminal, or without the typed confirmation. |
+| `TRUST_REVIEW_CHANGED` | The pasted or signed review ID does not match the current plan. Review again. |
+| `TRUST_APPROVAL_INVALID` | The signed approval is malformed, or was changed after it was signed. |
+| `TRUST_APPROVAL_EXPIRED` | The signed approval has expired, or its expiry is more than ten minutes ahead. |
+| `TRUST_APPROVAL_USED` | The signed approval was used before. |
+| `TRUST_APPROVAL_PROJECT` | The signed approval is for another project. |
+| `TRUST_APPROVER_UNKNOWN` | No registered app has this key. |
+| `TRUST_APPROVER_KEY` | The public key or name cannot be registered, or the key is not the one the app shows. |
 | `TRUST_STORE` | The grant store is not an absolute directory you own with mode 0700 outside the checkout, or the grant belongs to another store. |
 | `TRUST_POLICY` | The grant is invalid or has an unsupported version. |
 | `TRUST_POLICY_CHANGED`, `TRUST_CHECKOUT`, `TRUST_PATH` | The grant, the checkout or a resolved path changed while the command ran. |
