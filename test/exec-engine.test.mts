@@ -39,7 +39,7 @@ function frame(channel: number, data: Buffer): Buffer {
 /** An engine with one container. Its commands are processes of this machine, and it can be told to misbehave. */
 async function engine(socket: string, container: string, labels: () => Record<string, string>) {
   const execs = new Map<string, Exec>();
-  const state = { id: 'engine-1', running: true, shell: '/bin/sh', shellCode: 0, canEnd: true, refuse: false, missed: false, cut: false, report: {} };
+  const state = { id: 'engine-1', running: true, shell: '/bin/sh', shellCode: 0, canEnd: true, refuse: false, missed: false, cut: false, report: {}, slowSize: 0, refusedSizes: 0 };
   const server = createServer((request, response) => {
     void (async () => {
       const path = (request.url ?? '').replace('/v1.48', '');
@@ -59,6 +59,13 @@ async function engine(socket: string, container: string, labels: () => Record<st
         const [, , id = '', action = ''] = path.split(/[/?]/);
         const exec = present(execs.get(id));
         if (action === 'resize') {
+          if (state.refusedSizes-- > 0) {
+            reply({ message: 'not running yet' }, 500);
+            return;
+          }
+          const wait = state.slowSize;
+          state.slowSize = 0;
+          await delay(wait);
           exec.sizes.push(path.split('?')[1] ?? '');
           reply(undefined);
         } else reply({ ID: id, ContainerID: container, Running: exec.code === undefined, ExitCode: exec.code ?? null, ...state.report });
@@ -202,6 +209,17 @@ void test('a terminal session sends its size, its type and single keys, and rest
   assert.deepEqual([field(result, 'code'), field(result, 'restored')], [5, true]);
   assert.ok(f.latest().env.includes('COLORTERM=truecolor'));
   assert.deepEqual([f.latest().sizes[0], f.latest().sizes.at(-1)], ['h=24&w=80', 'h=40&w=120']);
+});
+
+void test('a terminal ends at its latest size when the engine is slow or not ready for one', async (t) => {
+  const f = await fixture(t);
+  const script = 'console.log("up");process.stdin.on("data",()=>process.exit(0))';
+  for (const trouble of [{ slowSize: 700 }, { refusedSizes: 2 }]) {
+    Object.assign(f.fake.state, { slowSize: 0, refusedSizes: 0 }, trouble);
+    await f.terminal(['--interactive', '--tty'], [process.execPath, '-e', script],
+      [['expect', 'up'], ['resize', 40, 120], ['wait', 1.5], ['send', 'q']]);
+    assert.equal(f.latest().sizes.at(-1), 'h=40&w=120', JSON.stringify(trouble));
+  }
 });
 
 void test('a client that leaves ends its command, and says so when it cannot', async (t) => {
