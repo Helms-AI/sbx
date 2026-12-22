@@ -138,6 +138,8 @@ async function containerShell(engine: Engine, id: string, expected: Expected): P
   if (code !== 0 || !isAbsolute(shell)) throw noShell();
   return shell;
 }
+// The engine answered, and the command did not start.
+const refusals: readonly string[] = ['OWNERSHIP_MISMATCH', 'ENGINE_OPERATION'];
 const noShell = () => new RunError('EXEC_SHELL', 'The service has no shell. Name a command after -- instead.');
 
 const terminalSize = (): AttachRequest['size'] => (process.stdout.isTTY
@@ -178,6 +180,7 @@ async function inContainer({ record, options }: Session, id: string): Promise<nu
       const argv = options.command ? [...options.command] : [await containerShell(engine, id, expected)];
       if (raw) stdin.setRawMode(true);
       const { TERM = 'xterm-256color', COLORTERM } = process.env;
+      // From here an engine that stops answering may have started the command.
       started = true;
       const attached = await engine.attach(id, expected, {
         argv, tty, signal: gone.signal, stdin: interactive ? stdin : undefined, cwd, size: tty ? terminalSize() : undefined,
@@ -185,6 +188,9 @@ async function inContainer({ record, options }: Session, id: string): Promise<nu
       }, (name, chunk) => {
         const stream = process[name];
         return stream.write(chunk) ? undefined : once(stream, 'drain', { signal: gone.signal }).then(() => {});
+      }).catch((error: unknown) => {
+        if (error instanceof RunError && refusals.some((code) => code === error.code)) started = false;
+        throw error;
       });
       if (tty) {
         resize = () => {
