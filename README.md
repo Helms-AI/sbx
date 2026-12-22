@@ -51,6 +51,7 @@ and the reference.
   - [`status`](#status)
   - [`exec`](#exec)
   - [`image pull`](#image-pull)
+  - [`machine`](#machine)
   - [`logs --follow`](#logs---follow)
   - [`down` and `gc`](#down-and-gc)
   - [`recipes`, `providers`, `config`, `detect` and `plugin`](#recipes-providers-config-detect-and-plugin)
@@ -152,7 +153,7 @@ npm install -g https://github.com/Helms-AI/sbx/releases/download/v0.1.0/ryanhelm
 These commands install the latest full release. This README also covers commands
 that so far ship only in the `0.2.0-alpha.1` pre-release: `watch --all`,
 `capabilities`, `up --ttl`, `up --detach`, `extend`, `logs --follow` and `exec`.
-`watch --usage`, `image pull` and signed approvals are not in a release yet.
+`watch --usage`, `image pull`, `machine` and signed approvals are not in a release yet.
 To try them, install the pre-release instead:
 
 ```sh
@@ -1163,6 +1164,8 @@ operator prompts also go to stderr. `sbx --help` prints the usage, and
 | `logins [<run-id>] [--run-store] [--tree]` | Prints the test logins of a live run. | `sbx logins --tree "$checkout"` |
 | `exec <run-id> --workload <id> [--interactive] [--tty] [--shell] [--cwd <path>] [--run-store] [--tree] [-- <command>...]` | Runs a command, or opens a shell, in a running service. | `sbx exec "$run_id" --workload web --shell --tree "$checkout"` |
 | `image pull <repository>@sha256:<digest> [plan flags] [--grant-store] [--docker-socket]` | Pulls one image that the approval names by digest. Prints JSON lines. | `sbx image pull "$image"` |
+| `machine create <name> --image <repository>@sha256:<digest> [--files <directory>] [--machine-store]` | Writes the template of a [blank Linux machine](#machine). Starts nothing. | `sbx machine create blank --image "$image"` |
+| `machine ls`, `machine remove <name> [--run-store]` | Lists the templates, or removes one that has no run. | `sbx machine remove blank` |
 | `logs <run-id> [--run-store] [--tree]` | Prints the start of the run log, at most 128 KiB. | `sbx logs "$run_id" --tree "$checkout"` |
 | `logs <run-id> --follow [--workload <id>] [--since <cursor>] [--run-store] [--tree]` | Prints the kept output of each workload as JSON lines, then new output as it arrives. | `sbx logs "$run_id" --follow --tree "$checkout"` |
 | `down [<run-id>] [--run-store] [--tree] [--docker-socket]` | Stops a run and cleans it up from its journal. | `sbx down --tree "$checkout"` |
@@ -1493,6 +1496,48 @@ It prints JSON lines. The last line of a pull that worked is the result:
   `PROVIDER_CAPABILITY`.
 - **The image stays.** It belongs to no run, so `down` and `gc` leave it on the
   engine.
+
+### `machine`
+
+A blank machine is a plain Linux container with no project behind it. `machine
+create` writes a template: a private folder under `~/.sbx-machines` that holds one
+overlay. It prints that folder as `tree`, and every other command takes it as `--tree`:
+
+```sh
+image=docker.io/library/busybox@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+sbx machine create blank --image "$image"
+tree=~/.sbx-machines/blank
+sbx trust review --tree "$tree"
+sbx trust enroll --tree "$tree"
+sbx image pull "$image" --tree "$tree" --docker-socket "$socket"
+sbx up --detach --tree "$tree" --docker-socket "$socket"
+sbx exec <run-id> --workload machine --tty --interactive --shell --tree "$tree"
+sbx down <run-id> --tree "$tree" --docker-socket "$socket"
+```
+
+- **Approval is per template.** One approval covers every run of it. A template with
+  another image, other limits or other files folder needs its own.
+- **Limits:** 2 GB of memory, 2 CPUs and, on Docker and Podman, 512 processes. An
+  engine that can't apply them refuses the run. An engine from a plug-in gets none:
+  add its own `engineOptions` block to the template before you approve it.
+- **Lifetime:** one hour. `up --ttl` and `extend` can take it to eight hours.
+- **`--files <directory>` copies a folder into the template**, and the machine sees
+  that copy read-only at `/files`. Later changes to the folder don't reach it. The
+  copy leaves out secrets, links, what `.gitignore` hides, and dependency and
+  output folders. `skipped` counts them. This needs Docker: Podman and Kubernetes
+  can't mount it.
+- **The image must have `sh`**, and must not set an entrypoint that changes the
+  command. Commands run as the image's user, which is often root. With `--files`
+  they start in `/files`, unless you pass `--cwd`.
+
+> [!IMPORTANT]
+> This is a clean workspace, not strong isolation. The machine shares the engine's
+> kernel, and on Docker and Podman it can reach the internet. Don't run code in it that
+> you wouldn't run in any other container.
+
+`down` removes the container, its network and its volumes. The template, its copy of
+the files, the pulled image and the run's record stay. `machine remove` deletes the
+template and refuses while it has a run.
 
 ### `logs --follow`
 
@@ -3083,6 +3128,13 @@ prints as `{"version": 1, "error": {"code", "message", "location"}}` on stderr.
 | `YAML_LIMIT` | YAML nesting, alias expansion or recursion is over the limit. |
 | `DISCOVERY_FAILED`, `PLAN_FAILED`, `TRUST_FAILED`, `RUN_FAILED`, `PLUGIN_FAILED` | The command failed with an error that carries no code. This is a defect in sbx. Exit 1. |
 | `PROVIDER_INVALID`, `PROVIDER_CONFLICT`, `SOURCE_RESPONSE`, `DETECT_INVALID`, `RUN_STATE`, `RUN_CLOSED` | Internal consistency checks: a provider registered wrongly or twice, a reader or a report with the wrong shape, a state change the table forbids. |
+| `MACHINE_NAME` | A machine name has 1 to 40 lowercase letters, digits or inner dashes. |
+| `MACHINE_EXISTS` | A template already has this name. |
+| `MACHINE_UNKNOWN` | No template has this name. |
+| `MACHINE_IN_USE` | The template still has a run. Stop it first. |
+| `MACHINE_FILES` | `--files` is not a directory, or it overlaps the machine store. |
+| `MACHINE_STORE` | The machine store is a link, belongs to someone else, or is open to other accounts. |
+| `MACHINE_INVALID` | The template is damaged. Remove it and create it again. |
 
 ### Source and plan codes
 
@@ -3290,7 +3342,7 @@ the `reason` of a state change.
 | `ENGINE_EXEC_START` | Docker could not start a command inside a container. A seeder reads it as a missing client program. |
 | `ENGINE_KUBECTL` | `kubectl` is missing, can't run or differs from the pinned program. |
 | `IMAGE_NOT_LOCAL` | The engine, or a cluster node, does not hold the image. Get it with the engine's own command, or with [`image pull`](#image-pull) if the plan pins its digest. |
-| `IMAGE_REFERENCE` | `image pull` needs `<repository>@sha256:<digest>`. A tag alone is refused. |
+| `IMAGE_REFERENCE` | `image pull` and `machine create` need `<repository>@sha256:<digest>`. A tag alone is refused. |
 | `IMAGE_PULL_FAILED` | The registry or the engine did not deliver the image. The message says why, when sbx can tell. |
 | `IMAGE_PULL_CANCELLED` | The pull was interrupted. |
 | `IMAGE_UNVERIFIED` | An image plug-in named an ID that the engine does not hold, or a pull ended without the approved digest. |
