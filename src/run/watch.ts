@@ -84,10 +84,11 @@ function decodeCursor(text: string): Cursor {
 const dataOr = (value: unknown, fallback: Data): Data => (isData(value) && value !== undefined && value !== null ? value : fallback);
 
 // Process IDs and container IDs stay out: the stream describes workloads and is no handle on them.
+// Each start of a workload has a new generation.
 function workloadViews(value: unknown): Data {
   if (!value || typeof value !== 'object') return {};
   return Object.fromEntries(Object.entries(value).map(([id, item]: [string, unknown]) =>
-    [id, { generation: item && typeof item === 'object' && 'generation' in item && count(item.generation) ? item.generation : 0 }]));
+    [id, { generation: item && typeof item === 'object' && 'generation' in item && typeof item.generation === 'string' ? item.generation : null }]));
 }
 
 function viewOf(record: RunRecord, now: number): RunView {
