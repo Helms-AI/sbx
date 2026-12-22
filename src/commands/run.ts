@@ -110,6 +110,22 @@ runCommands.push(reporting({
 }));
 
 runCommands.push({
+  type: 'image',
+  usage: ['image pull <repository>@sha256:<digest> [--grant-store <directory>] [--tree <directory>] [--compose <file>]\n' +
+    '      [--config <file>] [--profile <name>] [--input <name=value>]... [--docker-socket <path>]'],
+  options: {
+    'grant-store': text, 'plugin-store': text, tree: text, compose: text, config: text, profile: text, input: list, ...engine,
+  },
+  actions: ['pull'],
+  positionals: { min: 2 },
+  async execute({ values, positionals: [, reference = ''], launcher, out }) {
+    const [{ pullImage }, { untilInterrupted }] = await Promise.all([import('../run/image-pull.ts'), import('../run/interrupt.ts')]);
+    await untilInterrupted((signal) => pullImage({ values, reference, launcher, signal, write: out }));
+    return undefined;
+  },
+  silent: true,
+  failure: failures.run,
+}, {
   type: 'volume',
   usage: [
     'volume ls [--run-store <directory>] [--tree <directory>] [--profile <name>]',

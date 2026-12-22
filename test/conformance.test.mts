@@ -74,6 +74,10 @@ function requiredSetting(key: string): string {
   return value;
 }
 
+// Pulled from a registry, so only where a test may leave an image behind.
+const pullable = process.env['CI'] === 'true' || process.env['SBX_TEST_PULL'] === '1'
+  ? 'docker.io/library/hello-world@sha256:8c1bdbe92e92a6c632bd8ece95b3547a40c7607df1e44fd91f649a030a4abdd1' : undefined;
+
 // Runtime port.
 const fake = new FakeEngine();
 runtimeConformance('fake engine', { open: () => engine(fake) });
@@ -87,6 +91,7 @@ runtimeConformance('docker', {
   streams: true,
   // Some development machines, such as nested ones, have no memory accounting. The CI machines do.
   measures: process.env['CI'] === 'true',
+  pullable,
   engineOptions: { memory: '64m', pidsLimit: 64, tmpfs: { '/scratch-tmp': { size: '1m' } }, stopSignal: 'SIGTERM' },
   unsafeOptions: [
     { privileged: true }, { networkMode: 'host' }, { pid: 'host' }, { ipc: 'host' }, { capAdd: ['SYS_ADMIN'] },
@@ -104,6 +109,7 @@ runtimeConformance('podman', {
   streams: true,
   // Some development machines, such as nested ones, have no memory accounting. The CI machines do.
   measures: process.env['CI'] === 'true',
+  pullable,
   engineOptions: { memory: '64m', pidsLimit: 64, tmpfs: { '/scratch-tmp': { size: '1m' } }, stopSignal: 'SIGTERM' },
   unsafeOptions: [
     { privileged: true }, { networkMode: 'host' }, { pid: 'host' }, { ipc: 'host' }, { userns: 'keep-id' }, { capAdd: ['SYS_ADMIN'] },

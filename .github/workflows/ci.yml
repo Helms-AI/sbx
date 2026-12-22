@@ -40,7 +40,7 @@ jobs:
           node-version: 24
       - run: npm ci --ignore-scripts
       - run: docker version --format '{{.Server.Version}}'
-      # sbx never pulls an image, so the tests need them on the engine first.
+      # A run never pulls an image, so the tests need them on the engine first.
       - run: |
           for image in busybox:1.37 postgres:16-alpine mysql:8.4 mariadb:11.8 keinos/sqlite3:latest; do
             docker pull "$image"
@@ -109,7 +109,7 @@ jobs:
           docker exec sbx-podman podman version --format '{{.Server.Version}}'
           docker exec sbx-podman podman pull docker.io/library/busybox:1.37
       - run: >
-          docker exec -w /work -e SBX_TEST_PODMAN=1 -e SBX_TEST_PODMAN_SOCKET=/run/podman/podman.sock
+          docker exec -w /work -e CI=true -e SBX_TEST_PODMAN=1 -e SBX_TEST_PODMAN_SOCKET=/run/podman/podman.sock
           -e PATH=/opt/node/bin:/usr/sbin:/usr/bin sbx-podman
           node --test test/podman.test.mts test/conformance.test.mts
 

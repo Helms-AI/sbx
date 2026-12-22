@@ -17,7 +17,7 @@ import { RunError } from '../src/run/errors.ts';
 
 const project = fileURLToPath(new URL('../', import.meta.url));
 const bin = join(project, 'bin', 'sbx.ts');
-const names = ['inventory', 'doctor', 'validate', 'plan', 'init', 'trust', 'up', 'ls', 'status', 'watch', 'extend', 'check', 'logins', 'logs', 'down', 'gc', 'exec', 'volume',
+const names = ['inventory', 'doctor', 'validate', 'plan', 'init', 'trust', 'up', 'ls', 'status', 'watch', 'extend', 'check', 'logins', 'logs', 'down', 'gc', 'exec', 'image', 'volume',
   'recipes', 'providers', 'config', 'detect', 'plugin', 'spi', 'capabilities'];
 
 const help = `Usage:
@@ -50,6 +50,8 @@ const help = `Usage:
   sbx down [<run-id>] [--run-store <directory>] [--tree <directory>] [--docker-socket <path>]
   sbx gc [--run-store <directory>] [--tree <directory>] [--docker-socket <path>] [--apply]
   sbx exec <run-id> --workload <id> [--interactive] [--tty] [--shell] [--cwd <path>] [--run-store <directory>] [--tree <directory>] [-- <command>...]
+  sbx image pull <repository>@sha256:<digest> [--grant-store <directory>] [--tree <directory>] [--compose <file>]
+      [--config <file>] [--profile <name>] [--input <name=value>]... [--docker-socket <path>]
   sbx volume ls [--run-store <directory>] [--tree <directory>] [--profile <name>]
   sbx volume inspect <source> [--run-store <directory>] [--tree <directory>] [--profile <name>] [--docker-socket <path>]
   sbx volume rm <source> --confirm <id> [--run-store <directory>] [--tree <directory>] [--profile <name>] [--docker-socket <path>]
@@ -86,7 +88,7 @@ async function run<P, R extends object | undefined>(registry: Commands<P, R>, ..
 void test('the registry lists the built-in commands, each with its own flags, usage and execution', () => {
   assert.deepEqual(commands.list().map(({ type }) => type), names);
   assert.deepEqual(commands.types(), [...names].sort());
-  assert.equal(builtinCommands.length, 25);
+  assert.equal(builtinCommands.length, 26);
   const fallbacks = Object.values(failures);
   for (const command of commands.list()) {
     assert.equal(commands.get(command.type), command);

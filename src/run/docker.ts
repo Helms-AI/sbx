@@ -7,6 +7,7 @@ import { isAbsolute } from 'node:path';
 import { DiscoveryError } from '../errors.ts';
 import { checkIntent, fullId, objectName as volumeId, planIntent } from './docker-intents.ts';
 import { RunError } from './errors.ts';
+import { followPull } from './pull-stream.ts';
 
 import type { ApiDialect, DockerApi, Execution, Expected, Marks, Observation, Publication, ResourceKind } from './docker-contracts.ts';
 
@@ -359,6 +360,16 @@ export function apiBackend(socketPath: string, dialect: ApiDialect): DockerApi {
       const volumes = field(field(value, 'Config'), 'Volumes');
       if (typeof id !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(id) || field(value, 'Os') !== 'linux') throw unexpected();
       return { id, volumes: Object.keys(volumes ?? {}) };
+    },
+    async pull({ name, digest, platform }, options, report) {
+      // Without the digest the engine would pull every tag of the repository.
+      const query = new URLSearchParams({ fromImage: name, tag: digest, ...(platform !== undefined && { platform }) });
+      await followPull({ socketPath, path: `${api}/images/create?${query}`, label }, options, report);
+      const { value } = await apiRequest('GET', `/images/${encodeURIComponent(`${name}@${digest}`)}/json`, undefined, [200, 404]);
+      const held = field(value, 'RepoDigests');
+      if (!Array.isArray(held) || !held.some((item: unknown) => typeof item === 'string' && item.endsWith('@' + digest))) {
+        throw new RunError('IMAGE_UNVERIFIED', `${label} does not hold the image under the approved digest after the pull.`);
+      }
     },
     // The tags of every local image. A read: nothing is pulled.
     async images() {
