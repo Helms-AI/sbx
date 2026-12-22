@@ -80,7 +80,7 @@ function capabilities(plan: Compiled): Capabilities {
       scopes.checks.push({ id, executable: argv?.[0]?.kind === 'literal' ? argv[0].value : undefined, url, authenticated, mutating });
     },
   });
-  if (scopes.containers.length) scopes.network = { kind: 'private', lifetime: 'run' };
+  if (scopes.containers.length) scopes.network = { kind: 'private', lifetime: 'run', ...(plan.instance.isolation && { isolation: plan.instance.isolation }) };
   checkVolumeBindings(scopes.containers.flatMap(({ storage }) => storage));
   return scopes;
 }
@@ -132,7 +132,7 @@ export async function compilePlan({
     if (!pName || pName === selected.name || !Object.keys(p.inputs ?? {}).length) continue;
     await compileInputs(config, workspace.root, { profileInputs: p.inputs ?? {}, profileName: pName });
   }
-  const { ttlSeconds, maxTtlSeconds, expireWhenTreeVanishes } = config.data.instance ?? {};
+  const { ttlSeconds, maxTtlSeconds, expireWhenTreeVanishes, isolation } = config.data.instance ?? {};
   if (ttlSeconds !== undefined && maxTtlSeconds !== undefined && ttlSeconds > maxTtlSeconds) {
     fail('INVALID_LIFETIME', 'ttlSeconds is longer than maxTtlSeconds.', config.at('instance', 'ttlSeconds'));
   }
@@ -225,7 +225,7 @@ export async function compilePlan({
       omit: selected.omit,
     },
     workloads: workloads.map(({ locations, ...workload }) => workload), inputs: Object.fromEntries(inputs), instance: {
-      ttlSeconds, ...(maxTtlSeconds !== undefined && { maxTtlSeconds }), expireWhenTreeVanishes,
+      ttlSeconds, ...(maxTtlSeconds !== undefined && { maxTtlSeconds }), expireWhenTreeVanishes, ...(isolation && { isolation }),
       listeners: [...listeners.values()],
     },
     routes, checks, jobs, ...(identities.length && { identities }), ...(warnings.length && { warnings }),

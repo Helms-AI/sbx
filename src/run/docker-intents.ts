@@ -98,7 +98,7 @@ const under = (target: string | undefined, mount: TreeBind) => target === mount.
 
 /** The planner and the intent check of one engine that serves the Docker API. */
 export function intentPlanner(dialect: IntentDialect): IntentPlanner {
-  const { engine, label } = dialect;
+  const { engine, label, bind = loopback } = dialect;
   const validOptions = new Ajv({ allErrors: true, ownProperties: true, strict: true, strictTypes: false })
     .compile<Tuning>(dialect.engineOptions);
 
@@ -182,7 +182,7 @@ export function intentPlanner(dialect: IntentDialect): IntentPlanner {
       refuse(`${label} publishes an endpoint on 127.0.0.1 only.`);
     }
     const bindings = Object.fromEntries(endpoints.map(({ target, protocol, port }) => [
-      `${target}/${protocol}`, [{ HostIp: loopback, HostPort: port === 'auto' ? '' : String(port) }],
+      `${target}/${protocol}`, [{ HostIp: bind, HostPort: port === 'auto' ? '' : String(port) }],
     ]));
     if (Object.keys(bindings).length !== endpoints.length) refuse(`${label} publishes each workload port once.`);
     const { platform, config, host } = tuning(request.engineOptions);
@@ -258,7 +258,7 @@ export function intentPlanner(dialect: IntentDialect): IntentPlanner {
       body.NetworkingConfig.EndpointsConfig[network]?.NetworkID === network &&
       safeMounts(intent) &&
       isMap(host.PortBindings) && Object.values(host.PortBindings).every((list) => Array.isArray(list) && list.length === 1 &&
-        list[0]?.HostIp === loopback && /^\d*$/.test(list[0].HostPort)) &&
+        list[0]?.HostIp === bind && /^\d*$/.test(list[0].HostPort)) &&
       isDeepStrictEqual(Object.keys(body.ExposedPorts ?? {}), Object.keys(host.PortBindings)) &&
       (platform === undefined || validOptions({ platform }));
   }

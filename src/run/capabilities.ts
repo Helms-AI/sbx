@@ -20,6 +20,9 @@ export function requiredCapabilities(plan: CapabilityPlan): Need[] {
     if (storage?.some(({ lifetime }) => lifetime === 'persistent')) need('persistent-volumes', id);
     if (mount) need('mount', id);
   }
+  // A plan may say how its containers share virtual machines. An engine without them cannot keep that promise.
+  const isolation = plan.capabilities?.network?.isolation;
+  if (isolation && containers[0]) need(isolation, containers[0].id);
   for (const { id, probe } of plan.capabilities?.probes ?? []) {
     if (containers.some((container) => container.id === id) && !probe?.disabled) need('state', id);
   }

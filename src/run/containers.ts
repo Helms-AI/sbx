@@ -2,7 +2,7 @@ import type { SourceLocation } from '../errors.ts';
 import type { Plan, Workload } from '../plan/contracts.ts';
 import type { Run } from './controller.ts';
 import type { Publication } from './docker-contracts.ts';
-import type { EndpointRequest, HealthRequest, WorkloadRequest } from './runtime-contracts.ts';
+import type { EndpointRequest, HealthRequest, Member, WorkloadRequest } from './runtime-contracts.ts';
 import type { forwarders } from './forwards.ts';
 import type { Values } from './values.ts';
 
@@ -93,6 +93,8 @@ export function containerLauncher(run: Run, engine: Engine, values: Values, sour
   let network: string | undefined;
   // An engine with scoped volumes keeps each volume inside the run network, so the request names it.
   const scoped = supports(engine, 'scoped-volumes');
+  // An engine that puts the whole run in one virtual machine sizes it once, so it is told every workload up front.
+  const members: Member[] = [];
   const volume = (logical: string, network: string) => run.create('volume', logical, scoped ? { network: { id: network } } : undefined);
   return {
     // Restarts any forwarder of a workload that has exited.
@@ -107,6 +109,12 @@ export function containerLauncher(run: Run, engine: Engine, values: Values, sour
       } catch (error) {
         if (error instanceof RunError) error.step ??= 'engine';
         throw error;
+      }
+      if (supports(engine, 'shared-vm')) {
+        members.push(...workloads.map(({ ports, engineOptions }) => {
+          const options = engineOptions?.[engine.type];
+          return { endpoints: ports.map(publication), ...(options && { engineOptions: options }) };
+        }));
       }
       for (const workload of workloads) {
         const { id, image } = workload;
@@ -128,7 +136,7 @@ export function containerLauncher(run: Run, engine: Engine, values: Values, sour
       const entrypoint = command(workload.entrypoint, workload.location);
       const image = images.get(keyOf(workload));
       if (!image) throw new RunError('IMAGE_NOT_LOCAL', 'The workload image has not been resolved.');
-      network ??= await run.create('network', 'private');
+      network ??= await run.create('network', 'private', members.length ? { members } : undefined);
       const mounts: NonNullable<WorkloadRequest['mounts']> = [];
       for (const { lifetime, source, target, readOnly, noCopy } of workload.storage) {
         if (lifetime === 'persistent') {

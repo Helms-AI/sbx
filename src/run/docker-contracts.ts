@@ -7,7 +7,7 @@ export type { Expected, HealthRequest, ResourceRequest, WorkloadRequest };
 export type TreeBind = NonNullable<WorkloadRequest['mount']>;
 export type VolumeMount = NonNullable<WorkloadRequest['mounts']>[number];
 export type Marks = Record<string, string>;
-export type EngineName = 'docker' | 'podman';
+export type EngineName = 'docker' | 'podman' | 'apple';
 export type ResourceKind = 'container' | 'volume' | 'network';
 
 export interface Health {
@@ -27,6 +27,8 @@ export interface IntentDialect {
   label: string;
   engineOptions: object;
   networkOptions: Marks;
+  /** The address the engine itself binds for a publication. Only an engine inside a virtual machine binds another than loopback. */
+  bind?: '127.0.0.1' | '0.0.0.0';
   health(check: Health): Health;
   mountField: 'Binds' | 'Mounts';
   mountable(mount: VolumeMount): boolean;

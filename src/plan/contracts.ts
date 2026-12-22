@@ -2,7 +2,7 @@ import type { Workload as ComposeRow } from '../compose/reader.ts';
 import type { SourceLocation } from '../errors.ts';
 import type { Inventory } from '../sources/index.ts';
 import type { Tree } from '../tree.ts';
-import type { Build, Check, EngineOptions, Generate, Job, Route, Seed, Tls, ValueType, Input, Endpoint, Mounts, Output, Probe, Scalar, Service } from './overlay.ts';
+import type { Build, Check, EngineOptions, Generate, Isolation, Job, Route, Seed, Tls, ValueType, Input, Endpoint, Mounts, Output, Probe, Scalar, Service } from './overlay.ts';
 import type { ProfileSpec, Provenance } from './expand.ts';
 
 export type Locate = (...keys: (string | number)[]) => SourceLocation;
@@ -147,7 +147,7 @@ interface NativeScope {
   id: string; cwd: Work['cwd']; executable: string; endpoint: Work['endpoint']; watch: Work['watch'];
 }
 export interface Capabilities {
-  network: {kind: 'private'; lifetime: 'run'} | null;
+  network: {kind: 'private'; lifetime: 'run'; isolation?: Isolation} | null;
   containers: ContainerScope[];
   native: NativeScope[];
   listeners: Listener[];
@@ -169,7 +169,7 @@ export interface Compiled extends Draft {
   profile: ProfileFields & { name: string | null; defaultProfile?: string; services?: string[] | null; jobs?: string[] };
   workloads: Workload[];
   inputs: Record<string, ResolvedInput>;
-  instance: { ttlSeconds: number | undefined; maxTtlSeconds?: number; expireWhenTreeVanishes: boolean | undefined; listeners: Listener[] };
+  instance: { isolation?: Isolation; ttlSeconds: number | undefined; maxTtlSeconds?: number; expireWhenTreeVanishes: boolean | undefined; listeners: Listener[] };
   routes: PlannedRoute[];
   checks: PlannedCheck[];
   jobs: PlannedJob[];

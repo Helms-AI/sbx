@@ -14,6 +14,7 @@ import { dockerEngineOptions } from './docker-intents.ts';
 import { dockerBackend } from './docker.ts';
 import { podmanBackend, podmanEngineOptions } from './podman.ts';
 import { kubernetesBackend, kubernetesCapabilities, kubernetesEngineOptions, kubernetesSettings } from './kubernetes/index.ts';
+import { appleBackend, appleCapabilities, appleEngineOptions, appleSettings } from './apple/index.ts';
 import { processAdapter } from './processes.ts';
 
 /**
@@ -38,7 +39,7 @@ import { processAdapter } from './processes.ts';
 
 export const runtimeCapabilities = Object.freeze([
   'processes', 'containers', 'networks', 'volumes', 'scoped-volumes', 'images', 'publish', 'forward', 'exec', 'state', 'logs',
-  'find', 'mount', 'persistent-volumes',
+  'find', 'mount', 'persistent-volumes', 'shared-vm', 'vm-per-container',
 ]);
 
 /** Methods an opened runtime must have, by the kind of workload it runs. */
@@ -94,6 +95,18 @@ runtimeProviders.register({
   engineOptions: kubernetesEngineOptions,
   open: (settings, { executables } = {}) => ({
     capabilities: () => [...kubernetesCapabilities], ...kubernetesBackend(settings, executables?.['kubectl']),
+  }),
+});
+
+// Apple's `container` gives every run its own virtual machine, with a Docker engine inside it.
+runtimeProviders.register({
+  type: 'apple', version: builtinVersion, workloads: 'container', capabilities: [...appleCapabilities],
+  settings: appleSettings,
+  locations: ['container'],
+  executables: ['container'],
+  engineOptions: appleEngineOptions,
+  open: (settings, { executables } = {}) => ({
+    capabilities: () => [...appleCapabilities], ...appleBackend(settings, executables?.['container']),
   }),
 });
 
@@ -159,7 +172,7 @@ export function supports(engine: CapabilitySource | undefined, capability: strin
   if (!engine) return false;
   if (typeof engine.capabilities === 'function') return permitsCapability(engine.type, engine.capabilities(), capability);
   // Mounting a host directory is never assumed. An engine has it only by saying so.
-  if (capability === 'mount' || capability === 'persistent-volumes') return false;
+  if (['mount', 'persistent-volumes', 'shared-vm', 'vm-per-container'].includes(capability)) return false;
   const method = methodFor[capability];
   return method ? typeof Reflect.get(engine, method) === 'function' : capability !== 'scoped-volumes';
 }

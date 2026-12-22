@@ -4,6 +4,7 @@ import type { RuntimeFactory } from '../plugins/runtime-port.ts';
 import type { EvidenceFactory } from '../plugins/runtime.ts';
 import type { Settings as Options } from '../plugins/methods.ts';
 import type { Pin } from '../plugins/store.ts';
+import type { Isolation } from '../plan/overlay.ts';
 import type { Layer, Machine, Settings } from './contracts.ts';
 
 export type Port = 'runtime' | 'processes';
@@ -84,6 +85,7 @@ interface Container extends Workload {
 export interface CapabilityPlan {
   workloads?: readonly Workload[];
   capabilities?: {
+    network?: { isolation?: Isolation } | null;
     containers?: readonly Container[];
     native?: readonly Workload[];
     probes?: readonly (Workload & {probe?: {disabled?: boolean | string; kind?: string}})[];

@@ -145,7 +145,10 @@ export type Job = {
   consumers?: Ids;
 };
 export type Tls = 'off' | { cert?: Text; key?: Text; ca?: Text; provider?: { argv: Argv; output: { cert: 'file'; key: 'file'; ca: 'file' } } };
+/** How the containers of a run share virtual machines, on an engine that has them. */
+export type Isolation = 'shared-vm' | 'vm-per-container';
 export type Instance = {
+  isolation?: Isolation;
   ttlSeconds?: number;
   maxTtlSeconds?: number;
   expireWhenTreeVanishes?: boolean;
