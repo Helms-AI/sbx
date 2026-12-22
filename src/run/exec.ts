@@ -17,14 +17,14 @@ import type { RunRecord, RunStore } from './journal.ts';
 import { outputKey } from './output.ts';
 import { reopenProvider, runtimeProviders } from './providers.ts';
 import type { ExecTarget } from './stages/exec.ts';
-import { scopedTree, selectRun } from './store.ts';
+import { runVersion, scopedTree, selectRun } from './store.ts';
 
 export interface ExecOptions {
   store: string; tree?: string; id: string; workload: string;
   /** The command and its arguments. Without one, the first available shell is opened. */
   command?: readonly string[]; interactive: boolean; tty: boolean; cwd?: string | undefined;
 }
-export interface ExecResult { readonly exitCode: number }
+export interface ExecResult { readonly version: 1; readonly exitCode: number }
 type Engine = Pick<DockerApi, 'identify' | 'inspect' | 'exec' | 'attach' | 'close'>;
 interface Session { store: RunStore; record: RunRecord; options: ExecOptions }
 
@@ -74,7 +74,7 @@ export async function execInRun(options: ExecOptions): Promise<ExecResult> {
   const record = await store.read(selected.id);
   if (over(record, selected)) throw new RunError('EXEC_UNAVAILABLE', 'The run is stopping.');
   const session = { store, record, options };
-  return { exitCode: target.confinement === 'container' ? await inContainer(session, target.container) : await onHost(session, target) };
+  return { version: runVersion, exitCode: target.confinement === 'container' ? await inContainer(session, target.container) : await onHost(session, target) };
 }
 
 const over = (now: RunRecord, then: RunRecord) => now.generation !== then.generation || ['stopping', 'stopped', 'failed'].includes(now.status);

@@ -49,6 +49,7 @@ and the reference.
   - [`up`, `ls`, `check`, `logs` and `logins`](#up-ls-check-logs-and-logins)
   - [Lifetimes and background runs](#lifetimes-and-background-runs)
   - [`status`](#status)
+  - [`exec`](#exec)
   - [`logs --follow`](#logs---follow)
   - [`down` and `gc`](#down-and-gc)
   - [`recipes`, `providers`, `config`, `detect` and `plugin`](#recipes-providers-config-detect-and-plugin)
@@ -1146,6 +1147,7 @@ operator prompts also go to stderr. `sbx --help` prints the usage, and
 | `extend <run-id> --ttl <seconds> [--run-store] [--tree]` | Keeps a live run for at least that many seconds from now. | `sbx extend "$run_id" --ttl 600 --tree "$checkout"` |
 | `check [<run-id>] [--run-store] [--tree]` | Runs the approved checks of a live run. | `sbx check --tree "$checkout"` |
 | `logins [<run-id>] [--run-store] [--tree]` | Prints the test logins of a live run. | `sbx logins --tree "$checkout"` |
+| `exec <run-id> --workload <id> [--interactive] [--tty] [--shell] [--cwd <path>] [--run-store] [--tree] [-- <command>...]` | Runs a command, or opens a shell, in a running service. | `sbx exec "$run_id" --workload web --shell --tree "$checkout"` |
 | `logs <run-id> [--run-store] [--tree]` | Prints the start of the run log, at most 128 KiB. | `sbx logs "$run_id" --tree "$checkout"` |
 | `logs <run-id> --follow [--workload <id>] [--since <cursor>] [--run-store] [--tree]` | Prints the kept output of each workload as JSON lines, then new output as it arrives. | `sbx logs "$run_id" --follow --tree "$checkout"` |
 | `down [<run-id>] [--run-store] [--tree] [--docker-socket]` | Stops a run and cleans it up from its journal. | `sbx down --tree "$checkout"` |
@@ -1183,7 +1185,11 @@ operator prompts also go to stderr. `sbx --help` prints the usage, and
 | `--all` | `ls`, `watch` | Selects the whole store. Not with `--tree`. |
 | `--since <cursor>` | `watch`, `logs --follow` | Resumes after the line that carried the cursor. |
 | `--follow` | `logs` | Streams output until the run ends. |
-| `--workload <id>` | `logs --follow` | Selects one workload or job. |
+| `--workload <id>` | `logs --follow`, `exec` | Selects one workload or job. `exec` needs a service. |
+| `--interactive` | `exec` | Passes standard input to the command. |
+| `--tty` | `exec` | Gives the command a terminal. Needs one itself. |
+| `--shell` | `exec` | Opens the first available shell. Implies `--interactive`, and `--tty` in a terminal. |
+| `--cwd <path>` | `exec` | The command's working directory. Absolute in a container, or relative to the service's own for a native service. |
 | `--heartbeat <seconds>` | `watch` | Seconds of silence before a `heartbeat` line, from 1 to 3600. Defaults to 15. |
 | `--watch` | `status` | Follows the run's events. |
 | `--apply` | `gc` | Cleans up the listed runs. |
@@ -1359,6 +1365,41 @@ only as a private regular file owned by your account and never follows a
 link. It reads no further than the 256 KiB limit and prints the `truncated`
 line when there is one. A run that never reaches a final state keeps the
 watch open until Ctrl-C.
+
+### `exec`
+
+`sbx exec "$run_id" --workload web --shell` opens a shell in a running service.
+To run one command, name it after `--`:
+
+```sh
+sbx exec "$run_id" --workload web -- npm run migrate
+```
+
+The command gets your input with `--interactive` and a terminal with `--tty`.
+Full-screen programs, window changes and Ctrl-C work as they do in your own
+terminal. Without `--tty`, standard output and standard error stay separate.
+`sbx` prints nothing on standard output itself, and exits with the command's own
+exit code. If `sbx` fails, it exits with 1 or 2 and prints a JSON error on
+standard error. sbx does not record the output.
+
+| | Container | Native service |
+| --- | --- | --- |
+| Where it runs | Inside the container, as its user. | **On this machine, as you.** Nothing confines it. |
+| Environment | The container's, which can include secrets. | The service's, with its private `HOME` and `TMPDIR`. Variables that hold a secret are left out, and named on standard error. `PATH`, `TERM` and the locale come from you when the service does not set them. |
+| Shell that `--shell` opens | `bash`, `ash` or `/bin/sh`. | Yours, from `SHELL`. |
+
+Every command starts with a check. The live run confirms that its plan and grant
+are unchanged, then `sbx` confirms the run, its generation and the container's
+ownership marks. `sbx trust review` lists an `exec` row for each service, with
+`confinement` set to `container` or `none`. Approving it allows any command.
+
+Closing `sbx` ends the command and never the service. Two limits apply:
+
+- A force-quit (`kill -9`) leaves no time to end the command. In a container it then runs until the run ends. A native one is yours to stop.
+- To end a command, a container needs `/bin/sh`, `tr` and `/proc`. Without them `sbx` reports `EXEC_ABANDONED`.
+
+Docker, Podman and native services are supported. Kubernetes and plug-in engines
+are not.
 
 ### `logs --follow`
 
@@ -2218,7 +2259,7 @@ sbx doctor --acp --harness-or-first-available=claude,codex,antigravity \
 
 - **Exact schema contract:** The AI receives `{ request, originalResponse, responseSchema, instruction }` with no tools, filesystem access, or terminal. Its reply is validated with Ajv against the command's output schema before printing (`--help` returns a plain string without `--json`, and `{ version: 1, usage }` with `--json`). The command's deterministic exit code (`0` or `1`) is preserved.
 - **Ordered failover (`--harness-or-first-available`):** Tries each listed harness in exact user-given order until one is available and returns a schema-valid response. If none succeed, sbx exits `2` and lists every tried harness and failure code under `error.attempts`.
-- **Forbidden commands:** `--acp` is rejected (`INVALID_ARGUMENT`, exit `2`) on `up`, `trust`, `logins`, `watch`, `status --watch`, `logs --follow`, and `spi context-provider`.
+- **Forbidden commands:** `--acp` is rejected (`INVALID_ARGUMENT`, exit `2`) on `up`, `trust`, `logins`, `exec`, `watch`, `status --watch`, `logs --follow`, and `spi context-provider`.
 
 ### Harness SPI integrations
 
@@ -3072,6 +3113,15 @@ the `reason` of a state change.
 | `RUN_RECORD_INVALID`, `RUN_RECORD_LIMIT` | The journal is invalid or belongs to another store, or is over 1 MiB. |
 | `RUN_LOG_UNAVAILABLE`, `RUN_EVENTS_UNAVAILABLE`, `RUN_LOGINS_UNAVAILABLE` | The run has no log, no events file, or no logins because it stopped. |
 | `RUN_LOG_INVALID` | The events file or an output file is not a private regular file. |
+| `EXEC_WORKLOAD` | `--workload` names no active service of the run. |
+| `EXEC_UNAVAILABLE` | The service or the run is not running. |
+| `EXEC_APPROVAL` | The plan or the grant changed since the run started. |
+| `EXEC_UNSUPPORTED` | The run's engine cannot open commands. |
+| `EXEC_TERMINAL` | `--tty` was used without a terminal. |
+| `EXEC_CWD` | `--cwd` is not an existing directory, or not an absolute path in a container. |
+| `EXEC_SHELL` | The service has no shell. |
+| `EXEC_START` | A native command was not found or cannot be run. In a container the engine reports this with exit code 126 or 127. |
+| `EXEC_ABANDONED` | `sbx` could not confirm that a command in a container ended. |
 | `LOG_CURSOR` | The `--since` cursor of `logs --follow` is invalid or belongs to another run. |
 | `LOG_WORKLOAD` | `--workload` names no active workload or job of the run. |
 | `RUN_UNSUPPORTED` | The plan is valid and this runner can't run it. The message names the field, such as a missing input default or more than 32 checks. |

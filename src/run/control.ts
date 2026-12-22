@@ -71,7 +71,7 @@ export async function openControl(run: Pick<Run, 'id' | 'workPath' | 'generation
     req.on('error', () => res.destroy());
     const nonce = req.headers['x-sbx-check-nonce'];
     const proof = req.headers['x-sbx-check-proof'];
-    const target = typeof req.url === 'string' && /^\/[a-z]{1,16}(\/[a-f0-9]{1,32})?$/.test(req.url) ? req.url.slice(1) : undefined;
+    const target = typeof req.url === 'string' && /^\/[a-z]{1,16}(\/([1-9]\d{0,8}|[a-f0-9]{32}))?$/.test(req.url) ? req.url.slice(1) : undefined;
     const now = Date.now();
     if (signal.aborted || req.method !== 'POST' || !target || req.headers.host !== loopback + ':' + bound.port ||
         req.headers.origin || req.headers['transfer-encoding'] || Number(req.headers['content-length'] ?? 0) !== 0 ||

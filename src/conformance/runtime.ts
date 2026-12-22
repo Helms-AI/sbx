@@ -4,6 +4,7 @@ import type {
   Port, ProcessHandle, Request, Resource, Run, RuntimeOptions, Scope, Settings, Stage, StartOptions, Tracked,
 } from './runtime-contracts.ts';
 import assert from 'node:assert/strict';
+import { PassThrough, Readable } from 'node:stream';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createConnection } from 'node:net';
@@ -488,6 +489,39 @@ function containerSuite({ describe, it, before, after }: Harness, name: string, 
       assert.equal(Buffer.concat(again).length, 13, 'a stopped container still has its output');
       await assert.rejects(engine.follow(made.container, { ...expected, labels: stale(expected.labels) },
         { signal: AbortSignal.timeout(10_000), live: false }, () => {}), mismatch);
+      assert.deepEqual((await s.down(store, record.id, { engine })).issues, []);
+    });
+
+    if (streams) it('attaches a command to a container with its input, a terminal and its exit code', async (t) => {
+      const engine = await use(t);
+      assert.ok(engine.attach, 'the runtime can attach commands');
+      const store = await s.store();
+      const { record, result: made } = await s.begin(store, { engine }, ({ run }) => launch(run, engine, { start: true }));
+      const expected = expectedFor(record, made.container);
+      const seen = { stdout: '', stderr: '' };
+      const write = (stream: 'stdout' | 'stderr', chunk: Buffer) => { seen[stream] += chunk.toString(); };
+      const signal = AbortSignal.timeout(30_000);
+      const piped = await engine.attach(made.container, expected, { signal, tty: false, env: ['LAMP=amber'], cwd: '/tmp',
+        argv: ['sh', '-c', 'cat; echo "$LAMP $PWD" >&2; exit 7'], stdin: Readable.from([Buffer.from('one '), Buffer.from('two')]) }, write);
+      assert.deepEqual([await piped.exit, seen], [7, { stdout: 'one two', stderr: 'amber /tmp\n' }]);
+
+      seen.stdout = '';
+      const typed = new PassThrough();
+      const terminal = await engine.attach(made.container, expected, { signal, tty: true, env: [], stdin: typed,
+        argv: ['sh', '-c', 'read line; stty size; exit 5'], size: { rows: 24, columns: 80 } }, write);
+      await terminal.resize({ rows: 33, columns: 101 });
+      typed.write('go\n');
+      assert.equal(await terminal.exit, 5);
+      assert.match(seen.stdout, /33 101/);
+
+      await assert.rejects(engine.attach(made.container, { ...expected, labels: stale(expected.labels) },
+        { signal, tty: false, env: [], argv: ['true'] }, write), mismatch);
+      const left = new AbortController();
+      const leaving = await engine.attach(made.container, expected, { signal: left.signal, tty: false, env: [], argv: ['sleep', '5'] }, write);
+      const ended = assert.rejects(leaving.exit);
+      left.abort();
+      await ended;
+      assert.equal(required(await engine.inspect('container', made.container)).running, true, 'leaving a command does not stop the container');
       assert.deepEqual((await s.down(store, record.id, { engine })).issues, []);
     });
 
