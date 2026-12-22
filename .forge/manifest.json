@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "plugin": "sbx",
-  "version": "0.1.0-alpha.3",
+  "version": "0.1.0",
   "forgeVersion": "0.14.0",
   "templateRevision": null,
   "capabilities": {
