@@ -10,7 +10,7 @@ import { asEngine, asProcesses } from '../wiring/index.ts';
 
 type PlannedIntent = Awaited<ReturnType<NonNullable<Engine>['plan']>>[number];
 interface RunValues extends Pick<Values, 'tree' | 'config' | 'compose' | 'input' | 'profile' | 'apply' | 'all' | 'watch' |
-  'plugin-store' | 'since' | 'heartbeat' | 'run-store' | 'grant-store' | 'docker-socket' | 'ttl' | 'detach' | 'follow' | 'workload'> { seed?: number }
+  'plugin-store' | 'since' | 'heartbeat' | 'usage' | 'run-store' | 'grant-store' | 'docker-socket' | 'ttl' | 'detach' | 'follow' | 'workload'> { seed?: number }
 interface Selection { store: string; tree?: string; all?: boolean; id?: string }
 type Cleanup = Report | (Resolution & {version: 1});
 type Stopped = Pick<RunRecord, 'id' | 'generation' | 'status'> & {
@@ -83,6 +83,7 @@ export async function runCommand(command: string, values: RunValues, id: string 
     await untilInterrupted((signal) => watchRuns({
       ...options, signal, write, mayBeAbsent: values['run-store'] === undefined, ...(values.since !== undefined && { since: values.since }),
       ...(values.heartbeat !== undefined && { heartbeatMs: Number(values.heartbeat) * 1_000 }),
+      ...(values.usage !== undefined && { usageMs: Number(values.usage) * 1_000, behind: () => process.stdout.writableNeedDrain }),
     }));
     return;
   }

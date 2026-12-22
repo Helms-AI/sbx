@@ -23,7 +23,7 @@ import type { Values } from '../values.ts';
 
 export interface Options extends PlanRequest { seed?: number; machine?: Machine }
 export interface Grant extends Authority { imageSettings?: Readonly<Record<string, {type: string; options: Settings}>> }
-export interface Operations extends Engine, Pick<DockerApi, 'logs' | 'state' | 'exec'>, Partial<Pick<DockerApi, 'follow'>> {
+export interface Operations extends Engine, Pick<DockerApi, 'logs' | 'state' | 'exec'>, Partial<Pick<DockerApi, 'follow' | 'usage'>> {
   forward?(id: string, expected: Expected, ports: {target: number; port: number}): Promise<Launch>;
 }
 export interface Runtime {

@@ -41,7 +41,7 @@ const help = `Usage:
       [--ttl <seconds>] [--detach]
   sbx ls [--run-store <directory>] [--tree <directory> | --all]
   sbx status [<run-id>] [--run-store <directory>] [--tree <directory>] [--watch]
-  sbx watch [--run-store <directory>] [--tree <directory> | --all] [--since <cursor>] [--heartbeat <seconds>]
+  sbx watch [--run-store <directory>] [--tree <directory> | --all] [--since <cursor>] [--heartbeat <seconds>] [--usage <seconds>]
   sbx extend <run-id> --ttl <seconds> [--run-store <directory>] [--tree <directory>]
   sbx check [<run-id>] [--run-store <directory>] [--tree <directory>]
   sbx logins [<run-id>] [--run-store <directory>] [--tree <directory>]
@@ -153,7 +153,7 @@ void test('each command rejects flags, positionals and values outside its own ru
     ['trust', 'revoke', '--exec-dir', 'bin'], ['trust', 'revoke', '--profile', 'dev'], ['trust', 'review', '--run-store', 'runs'],
     ['up', 'a'.repeat(8)], ['up', '--seed', 'five'], ['up', '--seed', '1.5'], ['up', '--seed', '9007199254740992'], ['up', '--apply'],
     ['ls', '--all', '--tree', 'tree'], ['ls', '--compose', 'compose.yaml'], ['ls', '--docker-socket', 'docker.sock'],
-    ['ls', '--grant-store', 'grants'], ['check', '--all'], ['watch', '--all', '--tree', 'tree'], ['watch', '--heartbeat', '0'], ['up', '--ttl', '0'], ['up', '--ttl', '1.5'], ['up', '--ttl', '1000000000'],
+    ['ls', '--grant-store', 'grants'], ['check', '--all'], ['watch', '--all', '--tree', 'tree'], ['watch', '--heartbeat', '0'], ['watch', '--usage', '0'], ['ls', '--usage', '1'], ['up', '--ttl', '0'], ['up', '--ttl', '1.5'], ['up', '--ttl', '1000000000'],
     ['extend', '--ttl', '5'], ['extend', 'a'.repeat(8)], ['extend', 'a'.repeat(8), '--ttl', '-5'], ['ls', '--detach'], ['exec', 'a'.repeat(8), '--', 'ls'], ['exec', 'a'.repeat(8), '--workload', 'x'],
     ['exec', 'a'.repeat(8), '--workload', 'x', '--shell', '--', 'ls'], ['exec', '--workload', 'x', '--shell'],
     ['exec', 'a'.repeat(8), '--workload', 'x', '--acp', '--prompt', 'filter', '--', 'ls'], ['logs', 'a'.repeat(8), '--since', 'x'], ['logs', 'a'.repeat(8), '--workload', 'x'],

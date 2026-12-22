@@ -2,6 +2,7 @@ import type { IncomingMessage, ClientRequest, RequestOptions } from 'node:http';
 import type { RunRecord, RunStore } from './journal.ts';
 import type { Run } from './controller.ts';
 import type { ExecTarget } from './stages/exec.ts';
+import type { UsageReport } from './stages/usage.ts';
 import type { DataObject } from '../compose/yaml.ts';
 import { isData } from '../data.ts';
 
@@ -11,6 +12,7 @@ interface Responses {
   drain: { accepted: true };
   extend: { expiresAt: number | null };
   exec: { target: ExecTarget };
+  usage: UsageReport;
 }
 type Handlers = { [K in keyof Responses]: (signal: AbortSignal, replied: Promise<void>, argument: string) => Responses[K] | Promise<Responses[K]> };
 type Send = (options: RequestOptions, callback: (response: IncomingMessage) => void) => ClientRequest;
@@ -46,7 +48,7 @@ const controlPath = (work: string) => join(work, 'check-control.json');
 const scope = (type: string, nonce: string) => (type === 'check' ? nonce : nonce + '\n' + type);
 const requestWindow = 15_000;
 export const batchTimeout = 60_000;
-export const controlRequests = ['check', 'status', 'drain', 'extend', 'exec'] as const;
+export const controlRequests = ['check', 'status', 'drain', 'extend', 'exec', 'usage'] as const;
 // Seconds for `extend`, and the digest of a workload ID for `exec`. The other requests take nothing.
 const argumentPatterns: Partial<Record<string, RegExp>> = { extend: /^[1-9]\d{0,8}$/, exec: /^[a-f0-9]{32}$/ };
 
@@ -157,7 +159,7 @@ export function receive<T>(send: Send, options: RequestOptions, consume: (res: I
 // CONTROL_UNAVAILABLE when no endpoint answers in time, and with CONTROL_IDENTITY when the endpoint or
 // its reply is not proven to belong to this run.
 export async function callControl(store: Pick<RunStore, 'workPath'>, run: Pick<RunRecord, 'id' | 'generation'>,
-  type: string, timeoutMs: number): Promise<Reply> {
+  type: string, timeoutMs: number, signal?: AbortSignal): Promise<Reply> {
   let info: unknown;
   try {
     info = JSON.parse(await readText(controlPath(store.workPath(run.id)), 1024));
@@ -170,7 +172,7 @@ export async function callControl(store: Pick<RunStore, 'workPath'>, run: Pick<R
     return await receive(request, {
       hostname: loopback, port: info.port, path: '/' + type, method: 'POST', agent: false,
       headers: { 'x-sbx-check-nonce': nonce, 'x-sbx-check-proof': sign(info.key, 'request\n' + scope(type, nonce)) },
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
     }, async (res) => {
       const body = await readBody(res, 1024 * 1024);
       const { statusCode } = res;

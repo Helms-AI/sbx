@@ -493,6 +493,28 @@ function containerSuite({ describe, it, before, after }: Harness, name: string, 
       assert.deepEqual((await s.down(store, record.id, { engine })).issues, []);
     });
 
+    if (streams) it('measures what one running container uses, and nothing once it has stopped', async (t) => {
+      const engine = await use(t);
+      assert.ok(engine.usage, 'the runtime can measure containers');
+      const store = await s.store();
+      const script = 'trap "exit 0" TERM; while :; do sleep 0.1; done';
+      const { record, result: made } = await s.begin(store, { engine },
+        ({ run }) => launch(run, engine, { start: true, argv: ['sh', '-c', script] }));
+      const expected = expectedFor(record, made.container);
+      const before = required(await engine.usage(made.container, expected));
+      await engine.exec(made.container, expected, ['sh', '-c', 'i=0; while [ $i -lt 200000 ]; do i=$((i + 1)); done']);
+      const after = required(await engine.usage(made.container, expected));
+      assert.ok(typeof before.cpuSeconds === 'number' && typeof after.cpuSeconds === 'number' && after.cpuSeconds > before.cpuSeconds, 'CPU time rises with work');
+      for (const value of Object.values(after)) assert.ok(value === 'unavailable' || value === 'none' || (typeof value === 'number' && value >= 0));
+      assert.notEqual(after.memoryBytes, 0, 'a running container uses memory');
+      assert.notEqual(after.processes, 0, 'a running container has a process');
+      await assert.rejects(engine.usage(made.container, { ...expected, labels: stale(expected.labels) }), mismatch);
+      await engine.exec(made.container, expected, ['kill', '1']).catch(() => {});
+      for (const limit = Date.now() + 15_000; required(await engine.inspect('container', made.container)).running;) assert.ok(Date.now() < limit, 'the container stops');
+      assert.equal(await engine.usage(made.container, expected), null);
+      assert.deepEqual((await s.down(store, record.id, { engine })).issues, []);
+    });
+
     if (streams) it('attaches a command to a container with its input, a terminal and its exit code', async (t) => {
       const engine = await use(t);
       assert.ok(engine.attach, 'the runtime can attach commands');

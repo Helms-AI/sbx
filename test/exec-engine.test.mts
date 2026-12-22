@@ -141,7 +141,7 @@ async function fixture(t: TestContext) {
   const fake = await engine(socket, container, () => labels);
   const reply: { target: ExecTarget; before: () => Promise<void> } = { target: { workload: 'lamp', confinement: 'container', container }, before: async () => {} };
   const close = await openControl({ id: run.id, generation: run.generation, workPath: store.workPath(run.id) }, new AbortController().signal, {
-    check: () => assert.fail(), status: () => assert.fail(), drain: () => assert.fail(), extend: () => assert.fail(),
+    check: () => assert.fail(), status: () => assert.fail(), drain: () => assert.fail(), extend: () => assert.fail(), usage: () => assert.fail(),
     async exec(_signal, _replied, key) {
       assert.equal(key, outputKey('lamp'));
       await reply.before();

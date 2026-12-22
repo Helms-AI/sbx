@@ -8,7 +8,7 @@ import test, { type TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { enrollTrust, reviewTrust, revokeTrust } from '../src/trust/index.ts';
-import { field, json, textField } from './json.mts';
+import { field, json, objectField, present, textField } from './json.mts';
 
 const launcher = fileURLToPath(new URL('../bin/sbx.ts', import.meta.url));
 const driver = fileURLToPath(new URL('./fixtures/terminal.py', import.meta.url));
@@ -60,8 +60,22 @@ async function fixture(t: TestContext, services: object, ...flags: string[]) {
     assert.equal(field(result, 'failed'), null, out);
     return { output: textField(result, 'output'), code: field(result, 'code'), restored: field(result, 'restored') };
   }
+  // Follows the run until a line reports what `workload` uses.
+  async function usage(workload: string) {
+    const { child, done } = begin(['watch', '--usage', '1']);
+    let out = '';
+    child.stdout.on('data', (chunk: Buffer) => {
+      out += chunk.toString();
+      if (out.split('\n').slice(0, -1).some((line) => textField(json(line), 'type') === 'usage' && field(json(line), 'sampledAt') !== null)) child.kill('SIGTERM');
+    });
+    const timer = setTimeout(() => child.kill('SIGKILL'), 20_000);
+    await done;
+    clearTimeout(timer);
+    const lines = out.trim().split('\n').map(json);
+    return objectField(present(lines.find((line) => textField(line, 'type') === 'usage' && field(line, 'sampledAt') !== null)), 'workloads', workload);
+  }
   const status = async () => textField(json((await sbx(['status', id])).out), 'run', 'status');
-  return { base, tree, id, authority, review, sbx, exec, start, terminal, status };
+  return { base, tree, id, authority, review, sbx, exec, start, terminal, status, usage };
 }
 const code = ({ err }: { err: string }) => textField(json(err.trim().split('\n').at(-1) ?? ''), 'error', 'code');
 
@@ -84,6 +98,12 @@ void test('exec runs a command beside a native service with its environment, str
   // The review names every service that a command can be started in.
   assert.deepEqual(f.review.capabilities.filter(({ kind }) => kind === 'exec').map(({ id, scope }) => [id, scope['confinement']]),
     [['lamp', 'none'], ['moth', 'none']]);
+
+  const used = await f.usage('moth');
+  assert.match(textField(used, 'generation'), /^[a-f0-9-]{36}$/);
+  assert.deepEqual([used['processes'], used['memoryLimitBytes'], used['networkSentBytes']], [1, 'none', 'unavailable']);
+  // The system counts in steps of 0.01 s, which an idle service may not have reached.
+  assert.ok(typeof used['cpuSeconds'] === 'number' && Number(used['memoryBytes']) > 5_000_000, JSON.stringify(used));
 
   const script = 'process.stdout.write(process.argv.slice(1).join());process.stderr.write("warn");process.exit(7)';
   const plain = await f.exec(['--workload', 'moth', '--', process.execPath, '-e', script, '--', '--tty', '-x', 'a b', '']);
@@ -162,6 +182,10 @@ void test('exec opens commands and terminals in a container and ends them with t
   const socket = process.env['SBX_TEST_DOCKER_SOCKET'] ?? '/var/run/docker.sock';
   const f = await fixture(t, { lamp: { run: 'container', workload: { image: 'busybox:1.37' }, argv: ['sleep', '600'] } }, '--docker-socket', socket);
   const lamp = ['--workload', 'lamp'];
+  const used = await f.usage('lamp');
+  t.diagnostic('usage ' + JSON.stringify(used));
+  assert.ok(Number(used['cpuSeconds']) > 0, JSON.stringify(used));
+  assert.notEqual(used['memoryBytes'], 0);
   const plain = await f.exec([...lamp, '--cwd', '/tmp', '--', 'sh', '-c', 'pwd; echo warn >&2; exit 7']);
   assert.deepEqual([plain.code, plain.out, plain.err], [7, '/tmp\n', 'warn\n']);
   assert.equal((await f.exec([...lamp, '--interactive', '--', 'wc', '-c'], Buffer.alloc(5_000_000, 'x'))).out, '5000000\n');

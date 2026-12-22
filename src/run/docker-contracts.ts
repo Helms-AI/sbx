@@ -1,3 +1,4 @@
+import type { Usage } from './usage.ts';
 import type { Readable } from 'node:stream';
 import type { Expected, HealthRequest, ResourceRequest, WorkloadRequest } from './providers.ts';
 
@@ -138,6 +139,8 @@ export interface DockerApi {
   /** Delivers the exact output of a container as it arrives. Resolves once the container has stopped, and rejects if the stream breaks. */
   follow(id: string, expected: Expected, options: FollowRequest, write: (stream: 'stdout' | 'stderr', chunk: Buffer) => void): Promise<void>;
   state(id: string, expected: Expected): Promise<State | null>;
+  /** What a running container uses now, or null when it does not run. */
+  usage(id: string, expected: Expected): Promise<Usage | null>;
   start(id: string, expected: Expected): Promise<Publication[]>;
   remove(kind: ResourceKind, id: string, expected: Expected): Promise<void>;
 }

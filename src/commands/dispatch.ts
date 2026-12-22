@@ -62,6 +62,7 @@ export interface Values {
   watch?: boolean;
   since?: string;
   heartbeat?: string;
+  usage?: string;
   ttl?: string;
   detach?: boolean;
   follow?: boolean;
@@ -91,7 +92,7 @@ function flags(value: Record<string, Parsed>): value is Values {
   return ['help', 'version', 'json', 'detect', 'suggest', 'watch', 'acp', 'write', 'all', 'apply', 'explain', 'env-templates', 'detach', 'follow', 'interactive', 'tty', 'shell'].every(key =>
     value[key] === undefined || typeof value[key] === 'boolean') &&
     ['tree', 'prompt', 'harness', 'profile', 'seed', 'app', 'confirm', 'compose', 'config',
-      'plugin-store', 'grant-store', 'run-store', 'docker-socket', 'since', 'heartbeat', 'ttl', 'workload', 'cwd'].every(key => value[key] === undefined || typeof value[key] === 'string') &&
+      'plugin-store', 'grant-store', 'run-store', 'docker-socket', 'since', 'heartbeat', 'usage', 'ttl', 'workload', 'cwd'].every(key => value[key] === undefined || typeof value[key] === 'string') &&
     ['harness-or-first-available', 'input', 'suggest-file', 'linked-root', 'exec-dir'].every(key => {
       const list = value[key];
       return list === undefined || (Array.isArray(list) && list.every(item => typeof item === 'string'));

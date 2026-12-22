@@ -511,6 +511,25 @@ void test('following reports a refusal and a lost engine, and has nothing to say
   await lost.api.follow(gone, { ...lost.expected, id: gone }, options, () => assert.fail('unexpected output'));
 });
 
+void test('a container is measured only while it runs, and against the memory of the machine', async t => {
+  const { api, respond, id, expected, calls } = await responseFixture(t);
+  const listed = (State: string) => respond('/containers/json', [{ Id: id, Labels: expected.labels, State }]);
+  const stats = '/containers/' + id + '/stats';
+  listed('exited');
+  assert.equal(await api.usage(id, expected), null);
+  assert.deepEqual(calls, ['/containers/json']);
+  listed('running');
+  respond('/info', { MemTotal: 1_000 });
+  respond(stats, { read: '2026-12-22T20:29:24Z', memory_stats: { usage: 10, limit: 1_000 } });
+  const used = await api.usage(id, expected);
+  assert.deepEqual([used?.memoryBytes, used?.memoryLimitBytes, used?.cpuSeconds], [10, 'none', 'unavailable']);
+  // It ended after it was listed.
+  respond(stats, {}, 409);
+  assert.equal(await api.usage(id, expected), null);
+  assert.equal(calls.filter((path) => path === '/info').length, 1);
+  await assert.rejects(api.usage(id, { ...expected, labels: { owner: 'other' } }), { code: 'OWNERSHIP_MISMATCH' });
+});
+
 void test('Docker validates local image metadata, filters labels and classifies failed responses', async t => {
   const { api, respond, id, expected } = await responseFixture(t);
   const info = { ID: id, ServerVersion: '28.1', OSType: 'linux', OperatingSystem: 'Docker Desktop' };

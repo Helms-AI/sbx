@@ -1152,7 +1152,7 @@ operator prompts also go to stderr. `sbx --help` prints the usage, and
 | `up [--grant-store] [--run-store] [--tree] [--compose] [--config] [--profile] [--docker-socket] [--seed <number>] [--ttl <seconds>] [--detach]` | Checks the grant, starts the run and supervises it in the foreground, or in the background with `--detach`. | `sbx up --tree "$checkout" --seed 42` |
 | `ls [--run-store] [--tree \| --all]` | Lists the runs of a tree, or of the whole store. | `sbx ls --all` |
 | `status [<run-id>] [--run-store] [--tree] [--watch]` | Prints the stored and the live summary of a run. `--watch` prints its events as JSON lines. | `sbx status --watch --tree "$checkout"` |
-| `watch [--run-store] [--tree \| --all] [--since <cursor>] [--heartbeat <seconds>]` | Follows every run of a tree or store on one stream of JSON lines. | `sbx watch --all` |
+| `watch [--run-store] [--tree \| --all] [--since <cursor>] [--heartbeat <seconds>] [--usage <seconds>]` | Follows every run of a tree or store on one stream of JSON lines. | `sbx watch --all` |
 | `extend <run-id> --ttl <seconds> [--run-store] [--tree]` | Keeps a live run for at least that many seconds from now. | `sbx extend "$run_id" --ttl 600 --tree "$checkout"` |
 | `check [<run-id>] [--run-store] [--tree]` | Runs the approved checks of a live run. | `sbx check --tree "$checkout"` |
 | `logins [<run-id>] [--run-store] [--tree]` | Prints the test logins of a live run. | `sbx logins --tree "$checkout"` |
@@ -1200,6 +1200,7 @@ operator prompts also go to stderr. `sbx --help` prints the usage, and
 | `--shell` | `exec` | Opens the first available shell. Implies `--interactive`, and `--tty` in a terminal. |
 | `--cwd <path>` | `exec` | The command's working directory. Absolute in a container, or relative to the service's own for a native service. |
 | `--heartbeat <seconds>` | `watch` | Seconds of silence before a `heartbeat` line, from 1 to 3600. Defaults to 15. |
+| `--usage <seconds>` | `watch` | Reports what each live run uses this often, from 1 to 3600 seconds. Off by default. |
 | `--watch` | `status` | Follows the run's events. |
 | `--apply` | `gc` | Cleans up the listed runs. |
 | `--help`, `-h`, `--json` | Every command | `--json` is accepted everywhere and changes only the help output. |
@@ -1459,6 +1460,7 @@ one JSON object with `version`, `sequence`, `at`, `cursor` and `type`.
 | `run` | One run changed: its status, expiry, links, workloads or cleanup. `run` replaces what you held for that ID. |
 | `event` | One entry of a run's event file, as `status --watch` prints it. It is history and never changes the state. |
 | `gap` | Something can't be replayed. `run` names the run and `reason` says why. |
+| `usage` | What the workloads of one run use. Only with `--usage`. |
 | `heartbeat` | Nothing changed for a while. |
 
 `sequence` rises by one on each line, so a missing number means a lost line. To
@@ -1474,8 +1476,37 @@ state in `snapshot` and `run` lines.
 A run with `cleanup.pending` still has resources or processes to remove. The
 stream carries no environment values, passwords, log paths, process IDs or
 container IDs. It reads the journals only, so it never waits on a supervisor.
+Each workload has a `generation` that changes whenever it starts again.
 With the default store, it also waits for the first run to create the store. It
 ends on Ctrl-C, or at the next line after its reader goes away.
+
+#### Resource use
+
+`sbx watch --all --usage 5` also asks each live run what it uses, every five
+seconds. Without `--usage`, nothing is measured.
+
+```json
+{"type":"usage","run":"…","sampledAt":"2026-12-22T20:29:24.323Z","workloads":{"web":{
+  "generation":"…","cpuSeconds":1.5,"memoryBytes":4194304,"memoryLimitBytes":"none",
+  "networkReceivedBytes":486,"networkSentBytes":84,"processes":3}}}
+```
+
+- **`unavailable`** stands for a value that could not be measured. It is never
+  reported as zero. `sampledAt` is `null` when the run's supervisor did not
+  answer. Kubernetes and plug-in engines report `unavailable` for every value.
+- **`cpuSeconds`** and the network values are totals since the workload started.
+  To get a rate, divide the difference between two samples by the time between
+  their `sampledAt`. Start again when `generation` changes.
+- **`memoryBytes`** leaves out cached files that a container can drop, where the
+  engine reports them. `memoryLimitBytes` is `none` without a limit.
+- **A native service** is measured by its process group. Memory that its
+  processes share is counted once for each. CPU time comes in steps of 0.01
+  seconds. Network use is `unavailable`.
+  Processes that leave the group, and commands started by `sbx exec`, are not
+  counted.
+
+Samples are not kept, so `--since` never replays them. A client that reads
+slowly gets only the newest sample of each run.
 
 ### `capabilities`
 

@@ -5,10 +5,12 @@ import { extendedExpiry } from '../lifetime.ts';
 import { executeChecks } from './checks.ts';
 import { liveStatus } from './context.ts';
 import { authorizeExec } from './exec.ts';
+import { usageReader } from './usage.ts';
 
 /** Answers the requests that other commands send to this run while it lives. Resolves to the function that closes it. */
 export function openRequests(ctx: Context, checkable: () => boolean): Promise<() => Promise<void>> {
   const { run, plan, signal, cancel, clock } = ctx;
+  const usage = usageReader(ctx);
   return openControl(run, signal, {
     check: async (batchSignal) => {
       if (!checkable()) throw new RunError('CHECK_UNAVAILABLE', 'The run is not ready for checks.');
@@ -26,6 +28,7 @@ export function openRequests(ctx: Context, checkable: () => boolean): Promise<()
       return { expiresAt };
     },
     exec: async (_signal, _replied, key) => ({ target: await authorizeExec(ctx, key) }),
+    usage,
     // Stops the run as a stop file does, once the reply that accepts the request has left.
     drain(_signal, replied) {
       void replied.then(() => cancel.abort());
