@@ -38,7 +38,7 @@ export const busybox = 'sha256:' + 'a'.repeat(64);
 async function dockerEngine(t: TestContext, socket: string) {
   const items = new Map<string, Item>();
   const requests: string[] = [];
-  const faults: { load?: number; port?: number } = {};
+  const faults: { load?: number; port?: number; id?: string } = {};
   const server = createServer(async (incoming, response) => {
     const chunks: Buffer[] = [];
     for await (const chunk of incoming) { assert.ok(Buffer.isBuffer(chunk)); chunks.push(chunk); }
@@ -49,7 +49,7 @@ async function dockerEngine(t: TestContext, socket: string) {
       response.writeHead(status, { 'Content-Type': 'application/json' });
       response.end(value && JSON.stringify(value));
     };
-    if (group === 'info') return reply(200, { ID: 'inner', OSType: 'linux', MemTotal: 2 ** 31 });
+    if (group === 'info') return reply(200, { ID: faults.id ?? 'inner', OSType: 'linux', MemTotal: 2 ** 31 });
     if (group === 'images') return reply(faults.load ?? 200, {});
     if (incoming.method === 'POST' && item === 'create') {
       const body: unknown = JSON.parse(Buffer.concat(chunks).toString());

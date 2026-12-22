@@ -4,6 +4,7 @@ import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile
 import test from 'node:test';
 import { join } from 'node:path';
 import { engineImage, checkIntent, machineName, parseImage } from '../src/run/apple/intents.ts';
+import { appleBackend } from '../src/run/apple/index.ts';
 import { archiveId } from '../src/run/apple/images.ts';
 import type { AppleApi, AppleIntent, NetworkIntent } from '../src/run/apple/contracts.ts';
 import type { ResourceRequest } from '../src/run/docker-contracts.ts';
@@ -367,6 +368,74 @@ void test('an archive must hold the approved variant and nothing else', async (t
     [entry('index.json', index(other)), entry('blobs/sha256/' + 'e'.repeat(64), index(busybox, other))],
   ]) await assert.rejects(archive(...entries), code('IMAGE_UNVERIFIED'));
   await assert.rejects(archiveId(join(f.base, 'none.tar'), busybox), { code: 'ENOENT' });
+});
+
+void test('a start stops when the machine ends early, or what answers in it is not the engine', async (t) => {
+  const f = await appleService(t);
+  f.docker.faults.id = '';
+  await assert.rejects(make(f.open(), networkRequest()), code('ENGINE_RESPONSE'));
+  delete f.docker.faults.id;
+  const request = networkRequest();
+  await f.update({ replies: { inspect: [{ status: { state: 'stopped' }, configuration: { labels: request.marks, publishedPorts: [] } }] } });
+  await assert.rejects(make(f.open(), request), code('ENGINE_OPERATION'));
+  await f.update({ replies: { 'network inspect': [] } });
+  await assert.rejects(make(f.open(), networkRequest()), code('ENGINE_RESPONSE'));
+});
+
+void test('a change is sent once, also when the engine or the service goes away', async (t) => {
+  const f = await appleService(t);
+  const engine = f.open();
+  const network = await make(engine, networkRequest());
+  const container = await make(engine, lamp(network.id, { env: {}, network: { id: network.id, aliases: [] }, endpoints: [] }));
+  assert.deepEqual(await engine.start(container.id, container), []);
+  const starts = () => f.docker.requests.filter((item) => item.endsWith('/start')).length;
+  assert.equal(starts(), 1);
+  await f.docker.close();
+  await assert.rejects(engine.start(container.id, container), code('ENGINE_UNAVAILABLE'));
+  assert.equal(starts(), 1);
+  await assert.rejects(engine.follow(container.id, container, { signal: AbortSignal.timeout(2_000), live: false }, () => {}), code('ENGINE_UNAVAILABLE'));
+  await f.update({ service: 'stopped' });
+  const [name = '', digest = ''] = engineImage.split('@');
+  await assert.rejects(f.open().pull({ name, digest }, { signal: AbortSignal.timeout(20_000) }, () => {}), code('ENGINE_UNAVAILABLE'));
+});
+
+void test('a pull that brings no variant for this Mac is not believed', async (t) => {
+  const f = await appleService(t);
+  const [name = '', digest = ''] = engineImage.split('@');
+  await f.update({ replies: { 'image inspect': [{ configuration: { name: engineImage }, variants: [{ digest, platform: { os: 'linux', architecture: 'amd64' } }] }] } });
+  await assert.rejects(f.open().pull({ name, digest }, { signal: AbortSignal.timeout(20_000) }, () => {}), code('IMAGE_UNVERIFIED'));
+});
+
+void test('a workload is refused once its run network is gone, and an unknown port is shown as it is', async (t) => {
+  const f = await appleService(t);
+  const engine = f.open();
+  const network = await make(engine, networkRequest());
+  const container = await make(engine, lamp(network.id));
+  await engine.start(container.id, container);
+  f.docker.faults.port = 1;
+  assert.deepEqual((await engine.inspect('container', container.id))?.ports, [{ IP: '0.0.0.0', PrivatePort: 8093, Type: 'tcp', PublicPort: 1 }]);
+  await f.update({ networks: {} });
+  await assert.rejects(make(engine, lamp(network.id)), { code: 'OWNERSHIP_MISMATCH', refused: true });
+});
+
+void test('a request of another kind or without its own name is not planned', async (t) => {
+  const engine = (await appleService(t)).open();
+  const planned = async (request: unknown): Promise<void> => { await Reflect.apply(engine.plan, engine, [[request]]); };
+  await assert.rejects(planned({ ...named(), kind: 'pod' }), code('ENGINE_REQUEST'));
+  await assert.rejects(planned({ ...networkRequest(), name: 'default' }), code('ENGINE_REQUEST'));
+  await assert.rejects(async () => { await Reflect.apply(engine.inspect, engine, ['container', 7]); }, code('OWNERSHIP_MISMATCH'));
+});
+
+void test('a program that prints without end or is not a program is stopped', async (t) => {
+  const f = await appleService(t);
+  const program = (file: string, text: string, mode: number) => writeFile(join(f.base, file), text, { mode });
+  await program('loud', `#!${process.execPath}\nconst line = 'x'.repeat(1 << 20); for (let i = 0; i < 12; i++) process.stdout.write(line);\n`, 0o755);
+  await program('broken', '#!/nonexistent/interpreter\n', 0o755);
+  await program('plain', 'text', 0o644);
+  const open = (file: string) => appleBackend({ container: join(f.base, file) }, undefined, { platform: 'darwin/arm64', callMs: 20_000 });
+  await assert.rejects(open('loud').identify(), code('ENGINE_RESPONSE'));
+  await assert.rejects(open('broken').identify(), code('ENGINE_UNAVAILABLE'));
+  for (const file of ['plain', 'none']) await assert.rejects(open(file).identify(), code('ENGINE_CONTAINER'));
 });
 
 void test('a path that leaves no room for a socket is refused', async (t) => {

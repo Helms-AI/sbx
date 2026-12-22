@@ -167,6 +167,7 @@ export function appleBackend(options: Settings = {}, pin?: Pin, limits: Limits =
   });
 
   const createWorkload = ({ network: name, image, request }: WorkloadIntent): Promise<Created> => tell(name, async (machine) => {
+    if (request.kind !== 'workload') throw unexpected();
     const owner = await network(name);
     const [inner] = owner ? await machine.engine.find('network', owner.labels) : [];
     if (!inner) throw refused(mismatch('The network inside the virtual machine is gone.'));
@@ -174,7 +175,7 @@ export function appleBackend(options: Settings = {}, pin?: Pin, limits: Limits =
     const loaded = await load(name, machine, image).catch((error: unknown) => { throw refused(error); });
     const taken = new Set([...machine.held.values()].flat());
     const ports = new Map<string, number>();
-    for (const key of request.kind === 'workload' ? Object.keys(request.body.HostConfig.PortBindings) : []) {
+    for (const key of Object.keys(request.body.HostConfig.PortBindings)) {
       const free = [...machine.published.keys()].find((item) => !taken.has(item) && item.endsWith(key.slice(key.indexOf('/'))));
       if (!free) throw refused(new RunError('ENGINE_PUBLICATION', 'The virtual machine has no reserved port left for this workload.'));
       taken.add(free);

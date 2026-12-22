@@ -233,7 +233,7 @@ void test('an unmet binding fails with PROVIDER_UNBOUND, PROVIDER_UNKNOWN or PRO
   await assert.rejects(runtime('bindings:\n  runtime: {type: podman}\n'), (error) => error instanceof Error &&
     coded('PROVIDER_UNBOUND', shared, 3)(error) && /No podman instance.*defaults\.podman/.test(error.message));
   await assert.rejects(runtime('bindings:\n  runtime: {type: lxc}\n'), (error) => error instanceof Error &&
-    coded('PROVIDER_UNKNOWN', shared, 3)(error) && /Known: apple, docker, kubernetes, native, podman/.test(error.message));
+    coded('PROVIDER_UNKNOWN', shared, 3)(error) && /Known: docker, kubernetes, native, podman/.test(error.message));
   // An instance of an unknown type may sit in the machine file. It fails only when something binds it.
   assert.equal((await runtime('bindings: {}\n')).instance.name, 'docker');
   await assert.rejects(runtime('bindings:\n  runtime: old\n'), coded('PROVIDER_UNKNOWN', join(env.configHome, 'sbx', 'config.yaml'), 4));

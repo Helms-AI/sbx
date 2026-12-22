@@ -149,8 +149,7 @@ export function checkIntent(intent: AppleIntent): AppleIntent {
 }
 
 /** The request for the engine, with what only the running machine knows: its network, the loaded image and the ports. */
-export function resolved(intent: DockerIntent, found: { network: string; image: string; ports: ReadonlyMap<string, number> }): DockerIntent {
-  if (intent.kind !== 'workload') return intent;
+export function resolved(intent: Extract<DockerIntent, { kind: 'workload' }>, found: { network: string; image: string; ports: ReadonlyMap<string, number> }): DockerIntent {
   const { body } = intent;
   const [endpoint] = Object.values(body.NetworkingConfig.EndpointsConfig);
   const { PortBindings } = body.HostConfig;
