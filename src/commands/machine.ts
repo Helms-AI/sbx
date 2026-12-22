@@ -1,10 +1,10 @@
 import { reporting } from './result.ts';
 import type { Action } from './dispatch.ts';
 import { failures, text } from './options.ts';
-import type { CreatedMachine, Machine } from '../machines/template.ts';
+import type { CreatedMachine, DamagedMachine, Machine } from '../machines/template.ts';
 
 export type MachineReport = { readonly version: 1 } & (
-  { readonly created: CreatedMachine } | { readonly machines: readonly Machine[] } | { readonly removed: string });
+  { readonly created: CreatedMachine } | { readonly machines: readonly (Machine | DamagedMachine)[] } | { readonly removed: string });
 
 const store = '[--machine-store <directory>]';
 

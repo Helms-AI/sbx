@@ -12,6 +12,8 @@ import { ownedDirectory } from '../trust/identity.ts';
 
 /** A template is a private directory that holds one overlay. Every other command takes it as its `--tree`. */
 export interface Machine { readonly name: string; readonly tree: string; readonly image: string }
+/** A template whose overlay can no longer be read keeps its place in the list, so that it can be removed. */
+export interface DamagedMachine { readonly name: string; readonly tree: string; readonly problem: 'MACHINE_INVALID' }
 export interface CreatedMachine extends Machine {
   readonly files?: { readonly copied: number; readonly skipped: Scan['skipped'] };
 }
@@ -25,7 +27,7 @@ const limits = Object.freeze({ memory: '2g', cpus: 2, pidsLimit: 512 });
 const clusterLimits = Object.freeze({
   resources: { requests: { cpu: '100m', memory: '64Mi' }, limits: { cpu: '2', memory: '2Gi' } },
 });
-const lifetime = Object.freeze({ ttlSeconds: 3600, maxTtlSeconds: 8 * 3600 });
+const lifetime = Object.freeze({ ttlSeconds: 3600, maxTtlSeconds: 8 * 3600, expireWhenTreeVanishes: true });
 // The first process ends at once when asked to stop, and collects the processes that `exec` leaves behind.
 const idle = 'trap "exit 0" TERM INT; while :; do sleep 3600 & wait $!; done';
 
@@ -68,11 +70,17 @@ async function copyFiles(from: string, target: string, store: string): Promise<N
   if (!(await lstat(root)).isDirectory()) deny('MACHINE_FILES', 'The files must be an existing directory.');
   if (isWithin(root, store) || isWithin(store, root)) deny('MACHINE_FILES', 'Choose a directory apart from the machine store.');
   await mkdir(target);
-  const { files } = await snapshotContext(root, target);
+  const { files } = await snapshotContext(root, target).catch((error: unknown) => {
+    if (!String(codeOf(error)).startsWith('IMAGE_CONTEXT_')) throw error;
+    deny('MACHINE_FILES', 'The files could not be copied whole. A machine takes at most 4096 files, 16 MiB in one file and 128 MiB in all.');
+  });
   const { skipped } = await scanTree(root, { ...defaultLimits, maxMilliseconds: 30_000 });
-  // The image may run as another user. The template directory above stays closed to other accounts here.
-  for (const entry of [target, ...(await readdir(target, { recursive: true, withFileTypes: true }))
-    .filter((item) => item.isDirectory()).map((item) => join(item.parentPath, item.name))]) await chmod(entry, 0o755);
+  // The image may run as another user, whatever the umask here. The template directory above stays closed to other accounts.
+  await chmod(target, 0o755);
+  for (const item of await readdir(target, { recursive: true, withFileTypes: true })) {
+    const entry = join(item.parentPath, item.name);
+    await chmod(entry, item.isDirectory() || (await lstat(entry)).mode & 0o100 ? 0o755 : 0o644);
+  }
   return { copied: files, skipped };
 }
 
@@ -100,13 +108,16 @@ export async function createMachine({ store: path, name, image, files }: CreateR
   }
 }
 
-export async function listMachines(path: string): Promise<Machine[]> {
+export async function listMachines(path: string): Promise<(Machine | DamagedMachine)[]> {
   const store = await openStore(path);
   const names = (await readdir(store).catch(absent) ?? []).filter((name) => namePattern.test(name)).sort();
   return Promise.all(names.map(async (name) => {
     const tree = join(store, name);
-    const image = (await readOverlay(tree)).data.services?.[workload]?.workload?.image;
-    return { name, tree, image: image ?? deny('MACHINE_INVALID', `The machine ${name} is damaged. Remove it and create it again.`) };
+    const image = await readOverlay(tree).then(({ data }) => data.services?.[workload]?.workload?.image, (error: unknown) => {
+      if (!(error instanceof DiscoveryError)) throw error;
+      return undefined;
+    });
+    return image === undefined ? { name, tree, problem: 'MACHINE_INVALID' } : { name, tree, image };
   }));
 }
 

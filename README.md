@@ -1515,8 +1515,11 @@ sbx exec <run-id> --workload machine --tty --interactive --shell --tree "$tree"
 sbx down <run-id> --tree "$tree" --docker-socket "$socket"
 ```
 
-- **Approval is per template.** One approval covers every run of it. A template with
-  another image, other limits or other files folder needs its own.
+- **Use Docker or Podman.** On Kubernetes and plug-in engines a machine can start, but
+  `exec` can't open it.
+- **Approval is per template.** One approval covers every run of it. Another template,
+  or a change to the image or the limits, needs a new one. The approval covers the
+  path of the copied files, not what is in them.
 - **Limits:** 2 GB of memory, 2 CPUs and, on Docker and Podman, 512 processes. An
   engine that can't apply them refuses the run. An engine from a plug-in gets none:
   add its own `engineOptions` block to the template before you approve it.
@@ -1524,7 +1527,8 @@ sbx down <run-id> --tree "$tree" --docker-socket "$socket"
 - **`--files <directory>` copies a folder into the template**, and the machine sees
   that copy read-only at `/files`. Later changes to the folder don't reach it. The
   copy leaves out secrets, links, what `.gitignore` hides, and dependency and
-  output folders. `skipped` counts them. This needs Docker: Podman and Kubernetes
+  output folders. `skipped` counts them. It takes at most 4096 files, 16 MiB in one
+  file and 128 MiB in all. This needs Docker: Podman and Kubernetes
   can't mount it.
 - **The image must have `sh`**, and must not set an entrypoint that changes the
   command. Commands run as the image's user, which is often root. With `--files`
@@ -1537,7 +1541,8 @@ sbx down <run-id> --tree "$tree" --docker-socket "$socket"
 
 `down` removes the container, its network and its volumes. The template, its copy of
 the files, the pulled image and the run's record stay. `machine remove` deletes the
-template and refuses while it has a run.
+template and refuses while the run store holds a live run of it. If the template
+vanishes some other way, its run stops.
 
 ### `logs --follow`
 
@@ -3132,9 +3137,9 @@ prints as `{"version": 1, "error": {"code", "message", "location"}}` on stderr.
 | `MACHINE_EXISTS` | A template already has this name. |
 | `MACHINE_UNKNOWN` | No template has this name. |
 | `MACHINE_IN_USE` | The template still has a run. Stop it first. |
-| `MACHINE_FILES` | `--files` is not a directory, or it overlaps the machine store. |
+| `MACHINE_FILES` | `--files` is not a directory, overlaps the machine store, changed during the copy or is over the limits. |
 | `MACHINE_STORE` | The machine store is a link, belongs to someone else, or is open to other accounts. |
-| `MACHINE_INVALID` | The template is damaged. Remove it and create it again. |
+| `MACHINE_INVALID` | `machine ls` shows this as the `problem` of a damaged template. Remove it and create it again. |
 
 ### Source and plan codes
 

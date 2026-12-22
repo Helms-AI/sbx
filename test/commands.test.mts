@@ -79,6 +79,7 @@ const help = `Usage:
   sbx capabilities [--json]
 
 Grant store defaults to ~/.sbx-grants. Run store defaults to ~/.sbx-runs.
+Machine store defaults to ~/.sbx-machines.
 Plug-in store defaults to ~/.config/sbx/plugins. Commands that compile a plan or resolve providers also take --plugin-store.
 Use sbx ls to find the run ID when several runs match a tree.
 Pass --acp [--harness <name> | --harness-or-first-available <list>] --prompt <text> to enhance a command result with AI.

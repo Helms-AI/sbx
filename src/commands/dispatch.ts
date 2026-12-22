@@ -108,6 +108,7 @@ export const usageText = <Printed, Result>(registry: Commands<Printed, Result>):
 ${registry.list().flatMap(({ usage }) => usage).map((line) => `  ${commandName} ${line}`).join('\n')}
 
 Grant store defaults to ~/.${commandName}-grants. Run store defaults to ~/.${commandName}-runs.
+Machine store defaults to ~/.${commandName}-machines.
 Plug-in store defaults to ~/.config/${commandName}/plugins. Commands that compile a plan or resolve providers also take --plugin-store.
 Use ${commandName} ls to find the run ID when several runs match a tree.
 Pass --acp [--harness <name> | --harness-or-first-available <list>] --prompt <text> to enhance a command result with AI.

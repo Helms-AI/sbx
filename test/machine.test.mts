@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -40,7 +40,7 @@ void test('a template is a private tree with limits and a lifetime for every eng
   for (const path of [f.store, made.tree]) assert.equal((await lstat(path)).mode & 0o777, 0o700);
   assert.deepEqual(await readdir(f.store), ['blank']);
   const overlay = json(await readFile(join(made.tree, 'sandbox.yaml'), 'utf8'));
-  assert.deepEqual(field(overlay, 'instance'), { ttlSeconds: 3600, maxTtlSeconds: 28_800 });
+  assert.deepEqual(field(overlay, 'instance'), { ttlSeconds: 3600, maxTtlSeconds: 28_800, expireWhenTreeVanishes: true });
   const options = field(field(field(overlay, 'services'), 'machine'), 'engineOptions');
   assert.ok(options && typeof options === 'object');
   // An engine without a block would run the machine with no limits and no warning.
@@ -68,12 +68,14 @@ void test('approval belongs to one template, and a changed template needs a new 
 
 void test('files enter as a read-only copy, without secrets, and the review names it', async (t) => {
   const f = await fixture(t);
-  const made = await createMachine({ store: f.store, name: 'files', image, files: f.files });
+  const umask = process.umask(0o077);
+  const made = await createMachine({ store: f.store, name: 'files', image, files: f.files }).finally(() => process.umask(umask));
   assert.deepEqual(made.files, { copied: 1, skipped: { secret: 1 } });
   await writeFile(join(f.files, 'docs', 'note.txt'), 'changed later');
   assert.equal(await readFile(join(made.tree, 'files', 'docs', 'note.txt'), 'utf8'), 'hello');
   // An image may run as a user other than the owner. The template folder above stays private.
   assert.equal((await lstat(join(made.tree, 'files', 'docs'))).mode & 0o777, 0o755);
+  assert.equal((await lstat(join(made.tree, 'files', 'docs', 'note.txt'))).mode & 0o777, 0o644);
   const review = await reviewTrust({ tree: made.tree }, { launcher, grantStore: f.grants });
   assert.deepEqual(review.capabilities.filter(({ kind }) => kind === 'mount').map(({ scope }) => scope),
     [{ kind: 'tree', host: join(made.tree, 'files'), target: '/files', readOnly: true }]);
@@ -94,6 +96,9 @@ void test('a template is refused whole, and never replaces another', async (t) =
   }
   await assert.rejects(createMachine({ store: f.store, name: 'x', image, files: join(f.base, 'missing') }), { code: 'MACHINE_FILES' });
   await assert.rejects(createMachine({ store: f.store, name: 'x', image, files: f.base }), { code: 'MACHINE_FILES' });
+  await writeFile(join(f.files, 'large'), '');
+  await truncate(join(f.files, 'large'), 16 * 1024 * 1024 + 1);
+  await assert.rejects(createMachine({ store: f.store, name: 'x', image, files: f.files }), { code: 'MACHINE_FILES', message: /16 MiB/ });
   assert.deepEqual(await readdir(f.store), ['taken']);
   const linked = join(f.base, 'linked');
   await symlink(f.store, linked);
@@ -111,6 +116,21 @@ void test('removing a template refuses one that is unknown or still has a run', 
   assert.deepEqual(await listMachines(f.store), [made]);
   await removeMachine({ store: f.store, name: 'gone', runStore: join(f.base, 'no-runs-yet') });
   assert.deepEqual(await listMachines(f.store), []);
+});
+
+void test('a damaged template is listed by name beside the others, and can be removed', async (t) => {
+  const f = await fixture(t);
+  const good = await createMachine({ store: f.store, name: 'good', image });
+  const damaged = ['broken', 'empty', 'other'];
+  for (const name of damaged) await createMachine({ store: f.store, name, image });
+  await writeFile(join(f.store, 'broken', 'sandbox.yaml'), '{');
+  await rm(join(f.store, 'empty', 'sandbox.yaml'));
+  await writeFile(join(f.store, 'other', 'sandbox.yaml'), '{"apiVersion":"sandbox/v1alpha2","source":{"kind":"overlay"}}');
+  assert.deepEqual(await listMachines(f.store),
+    [...damaged.map((name) => ({ name, tree: join(f.store, name), problem: 'MACHINE_INVALID' })), good]
+      .sort((a, b) => a.name.localeCompare(b.name)));
+  for (const name of damaged) await removeMachine({ store: f.store, name, runStore: f.runs });
+  assert.deepEqual(await listMachines(f.store), [good]);
 });
 
 void test('the command creates, lists and removes a template', async (t) => {
