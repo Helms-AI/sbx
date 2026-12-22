@@ -1,6 +1,6 @@
 {
   "name": "sbx",
-  "version": "0.2.0-alpha.1",
+  "version": "0.2.0-alpha.2",
   "description": "Discover runtime inputs, compile approved disposable sandbox plans, and run isolated local development instances across Docker, Podman, Kubernetes, and native processes.",
   "author": {
     "name": "ryanhelms"
