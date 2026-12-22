@@ -12,6 +12,7 @@ import test, { type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { newIdentity } from '../src/domain/identity.ts';
 import { openControl } from '../src/run/control.ts';
+import { RunError } from '../src/run/errors.ts';
 import { marks, objectName, type RunRecord } from '../src/run/journal.ts';
 import { outputKey } from '../src/run/output.ts';
 import type { ExecTarget } from '../src/run/stages/exec.ts';
@@ -20,7 +21,7 @@ import { field, json, listField, objectField, present, textField } from './json.
 
 const launcher = fileURLToPath(new URL('../bin/sbx.ts', import.meta.url));
 const driver = fileURLToPath(new URL('./fixtures/terminal.py', import.meta.url));
-type Step = ['expect' | 'send', string] | ['resize', number, number] | ['wait', number] | ['close'];
+type Step = ['expect' | 'send', string] | ['signal', number] | ['resize', number, number] | ['wait', number] | ['close'];
 interface Exec { argv: string[]; env: string[]; tty: boolean; stdin: boolean; cwd?: string; child?: ChildProcess; code?: number; sizes: string[] }
 
 async function body(request: IncomingMessage): Promise<string> {
@@ -38,7 +39,7 @@ function frame(channel: number, data: Buffer): Buffer {
 /** An engine with one container. Its commands are processes of this machine, and it can be told to misbehave. */
 async function engine(socket: string, container: string, labels: () => Record<string, string>) {
   const execs = new Map<string, Exec>();
-  const state = { id: 'engine-1', running: true, shell: '/bin/sh', shellCode: 0, canEnd: true, refuse: false, missed: false };
+  const state = { id: 'engine-1', running: true, shell: '/bin/sh', shellCode: 0, canEnd: true, refuse: false, missed: false, cut: false, report: {} };
   const server = createServer((request, response) => {
     void (async () => {
       const path = (request.url ?? '').replace('/v1.48', '');
@@ -60,7 +61,7 @@ async function engine(socket: string, container: string, labels: () => Record<st
         if (action === 'resize') {
           exec.sizes.push(path.split('?')[1] ?? '');
           reply(undefined);
-        } else reply({ ID: id, ContainerID: container, Running: exec.code === undefined, ExitCode: exec.code ?? null });
+        } else reply({ ID: id, ContainerID: container, Running: exec.code === undefined, ExitCode: exec.code ?? null, ...state.report });
       }
     })();
   });
@@ -105,7 +106,11 @@ async function engine(socket: string, container: string, labels: () => Record<st
     peer.on('data', input);
     peer.on('end', () => child.stdin.end());
     if (!exec.stdin) child.stdin.end();
-    child.stdout.on('data', (data: Buffer) => send(1, data));
+    child.stdout.on('data', (data: Buffer) => {
+      send(1, data);
+      // The connection breaks in the middle of a frame, and the command runs on.
+      if (state.cut) peer.end(Buffer.from([1, 0, 0]));
+    });
     child.stderr.on('data', (data: Buffer) => send(2, data));
     child.on('error', () => finish(127));
     child.on('close', (code) => finish(code ?? 137));
@@ -263,4 +268,42 @@ void test('a journal that cannot be read for a moment does not end a native comm
   await delay(2_500);
   await chmod(f.path, 0o700);
   assert.equal((await done).code, 6);
+});
+
+void test('a native terminal passes on typed signals and hangs up when its client is told to stop', async (t) => {
+  const f = await fixture(t);
+  f.reply.target = { workload: 'lamp', confinement: 'none', cwd: f.tree, environment: {}, withheld: [] };
+  const script = 'process.on("SIGINT",()=>console.log("typed"));process.on("SIGHUP",()=>{console.log("hung up");process.exit(4)});console.log("up");setInterval(()=>{},1000)';
+  const result = await f.terminal(['--interactive', '--tty'], [process.execPath, '-e', script],
+    [['expect', 'up'], ['send', '\x03'], ['expect', 'typed'], ['signal', 15], ['expect', 'hung up']]);
+  assert.equal(field(result, 'code'), 4);
+});
+
+void test('exec ends its command when the engine breaks off or gives an answer that makes no sense', async (t) => {
+  const f = await fixture(t);
+  const { state } = f.fake;
+  state.cut = true;
+  assert.equal(await f.refused([], ['/bin/sh', '-c', 'echo up; exec sleep 30']), 'ENGINE_RESPONSE');
+  assert.ok([...f.fake.execs.values()].every(({ code }) => code !== undefined), 'the command has ended');
+  state.cut = false;
+  for (const report of [{ ID: 'f'.repeat(64) }, { ContainerID: 'f'.repeat(64) }, { Running: 'no' }, { ExitCode: null }, { ExitCode: 1.5 }]) {
+    state.report = report;
+    const code = await f.refused([], ['true']);
+    assert.ok(['ENGINE_RESPONSE', 'EXEC_ABANDONED'].includes(code), code);
+  }
+  state.report = {};
+
+  // The container stops first, so nothing is left to end.
+  const { child, seen, done } = f.start([], ['/bin/sh', '-c', 'echo up; exec sleep 30']);
+  while (!seen.out.includes('up') && child.exitCode === null) await once(child.stdout, 'data');
+  state.running = false;
+  child.kill('SIGTERM');
+  assert.equal((await done).code, 143);
+
+  Object.assign(f.reply, { target: null });
+  assert.equal(await f.refused([], ['true']), 'CONTROL_UNAVAILABLE');
+  f.reply.before = () => Promise.reject(new RunError('EXEC_UNAVAILABLE', 'The service is not running.'));
+  assert.equal(await f.refused([], ['true']), 'EXEC_UNAVAILABLE');
+  f.reply.before = () => Promise.reject(new Error('unexpected'));
+  assert.equal(await f.refused([], ['true']), 'CONTROL_UNAVAILABLE');
 });

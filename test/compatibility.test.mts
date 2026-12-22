@@ -69,7 +69,10 @@ await test('CLI preserves the v1 plan, approval scope and historical journals', 
   assert.deepEqual(JSON.parse(execute('plan', '--json')), JSON.parse(await readFile(fixture('plan.json'), 'utf8')));
   const review: unknown = JSON.parse(execute('trust', 'review', '--grant-store', grants, '--json'));
   assert.ok(review && typeof review === 'object' && 'capabilities' in review);
-  assert.deepEqual(review.capabilities, JSON.parse((await readFile(fixture('grants.json'), 'utf8')).replace('"<tree>"', JSON.stringify(tree))));
+  const baseline: unknown = JSON.parse((await readFile(fixture('grants.json'), 'utf8')).replace('"<tree>"', JSON.stringify(tree)));
+  assert.ok(Array.isArray(baseline));
+  // The baseline is unchanged. Since `sbx exec`, a review also says that commands can be started in each service.
+  assert.deepEqual(review.capabilities, [...(baseline as unknown[]), { kind: 'exec', id: 'db', scope: { command: 'any', confinement: 'container' } }]);
   const flags = ['--run-store', runs, '--json'];
   const inventory: unknown = JSON.parse(execute('volume', 'ls', ...flags));
   assert.ok(inventory && typeof inventory === 'object' && 'volumes' in inventory && Array.isArray(inventory.volumes));

@@ -1,6 +1,7 @@
 """Drives one command on a real terminal: python3 terminal.py <steps as JSON> <command>...
 
-Steps: ["expect", text], ["send", text], ["resize", rows, columns], ["wait", seconds], ["close"] (hangs up).
+Steps: ["expect", text], ["send", text], ["resize", rows, columns], ["wait", seconds], ["signal", number],
+["close"] (hangs up).
 Prints JSON: the output, the exit code (null after "close") and whether the terminal's modes were restored.
 """
 import fcntl, json, os, pty, select, struct, sys, termios, time
@@ -47,6 +48,8 @@ for step in steps:
             pass
     elif step[0] == "resize":
         fcntl.ioctl(terminal, termios.TIOCSWINSZ, struct.pack("HHHH", step[1], step[2], 0, 0))
+    elif step[0] == "signal":
+        os.kill(pid, step[1])
     elif step[0] == "close":
         os.close(terminal)
         closed = True

@@ -170,7 +170,8 @@ void test('exec opens commands and terminals in a container and ends them with t
   assert.equal(code(await f.exec([...lamp, '--cwd', 'tmp', '--', 'ls'])), 'EXEC_CWD');
 
   const editor = await f.terminal([...lamp, '--interactive', '--tty', '--', 'sh', '-c', 'vi /tmp/note; echo "code $?"; cat /tmp/note; stty size; exit 5'],
-    [['expect', '/tmp/note'], ['resize', 40, 120], ['send', 'ihello lamp'], ['expect', 'hello lamp'],
+    // This vi can lose a key that arrives while it redraws for a new size, so typing waits for the last row.
+    [['expect', '/tmp/note'], ['resize', 40, 120], ['expect', '\x1b[40;1H'], ['send', 'ihello lamp'], ['expect', 'hello lamp'],
       // An escape with a key right behind it reads as one key.
       ['send', '\x1b'], ['wait', 1], ['send', ':wq\r'],
       ['expect', 'code 0'], ['expect', 'hello lamp'], ['expect', '40 120']]);
