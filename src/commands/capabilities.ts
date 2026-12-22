@@ -7,7 +7,7 @@ import { failures } from './options.ts';
  * Features a client may depend on, each with the version of its contract. Raise a number only for a
  * change that breaks a client, and never reuse a name.
  */
-const features = { watch: 1, detach: 1, lifetime: 1, logs: 1, exec: 1, usage: 1, imagePull: 1 } as const;
+const features = { watch: 1, detach: 1, lifetime: 1, logs: 1, exec: 1, usage: 1, imagePull: 1, signedApproval: 1 } as const;
 
 export interface CapabilitiesReport {
   readonly version: 1;

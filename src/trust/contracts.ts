@@ -40,11 +40,13 @@ export interface Initial { tree: Tree; family: Checkout; store: Identity }
 export interface Prepared { tree: Tree; store: Identity; policy: Policy; providers: Providers; reviewId: string }
 interface TrustReport { version: 1; tree: string }
 export interface Review extends TrustReport, Pick<Policy, 'family' | 'launcher' | 'linkedRoots' | 'executableDirs' | 'capabilities'> {
+  /** Names the checkout family in a signed approval. */
+  project: string;
   reviewId: string; grantStore: string; frontend?: Scope;
   providers: Record<string, Omit<RuntimeRecord, 'options'>>;
 }
 interface Receipt extends TrustReport { grantId: string }
-export interface Enrollment extends Receipt { enrolled: true }
+export interface Enrollment extends Receipt { enrolled: true; /** The app whose signature approved it. */ approvedBy?: { name: string; fingerprint: string } }
 export interface Revocation extends Receipt { revoked: true }
 export interface Approval extends Receipt { approved: true; capabilities: Capability[] }
 export interface ApprovedPlan {
