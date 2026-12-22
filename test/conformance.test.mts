@@ -110,7 +110,7 @@ runtimeConformance('podman', {
   // Some development machines, such as nested ones, have no memory accounting. The CI machines do.
   measures: process.env['CI'] === 'true',
   pullable,
-  engineOptions: { memory: '64m', pidsLimit: 64, tmpfs: { '/scratch-tmp': { size: '1m' } }, stopSignal: 'SIGTERM' },
+  engineOptions: { memory: '64m', ...(process.env['CI'] === 'true' && { cpus: 1 }), pidsLimit: 64, tmpfs: { '/scratch-tmp': { size: '1m' } }, stopSignal: 'SIGTERM' },
   unsafeOptions: [
     { privileged: true }, { networkMode: 'host' }, { pid: 'host' }, { ipc: 'host' }, { userns: 'keep-id' }, { capAdd: ['SYS_ADMIN'] },
     { binds: ['/:/host'] }, { devices: ['/dev/kmsg'] }, { ports: ['0.0.0.0:8093:8093'] }, { labels: { 'io.sandbox.run': 'x' } },

@@ -73,6 +73,9 @@ export interface Values {
   cwd?: string;
   approval?: string;
   key?: string;
+  image?: string;
+  files?: string;
+  'machine-store'?: string;
   acp?: boolean;
   prompt?: string;
   harness?: string;
@@ -94,7 +97,7 @@ function flags(value: Record<string, Parsed>): value is Values {
   return ['help', 'version', 'json', 'detect', 'suggest', 'watch', 'acp', 'write', 'all', 'apply', 'explain', 'env-templates', 'detach', 'follow', 'interactive', 'tty', 'shell'].every(key =>
     value[key] === undefined || typeof value[key] === 'boolean') &&
     ['tree', 'prompt', 'harness', 'profile', 'seed', 'app', 'confirm', 'compose', 'config',
-      'plugin-store', 'grant-store', 'run-store', 'docker-socket', 'since', 'heartbeat', 'usage', 'ttl', 'workload', 'cwd', 'approval', 'key'].every(key => value[key] === undefined || typeof value[key] === 'string') &&
+      'plugin-store', 'grant-store', 'run-store', 'docker-socket', 'since', 'heartbeat', 'usage', 'ttl', 'workload', 'cwd', 'approval', 'key', 'image', 'files', 'machine-store'].every(key => value[key] === undefined || typeof value[key] === 'string') &&
     ['harness-or-first-available', 'input', 'suggest-file', 'linked-root', 'exec-dir'].every(key => {
       const list = value[key];
       return list === undefined || (Array.isArray(list) && list.every(item => typeof item === 'string'));
@@ -105,6 +108,7 @@ export const usageText = <Printed, Result>(registry: Commands<Printed, Result>):
 ${registry.list().flatMap(({ usage }) => usage).map((line) => `  ${commandName} ${line}`).join('\n')}
 
 Grant store defaults to ~/.${commandName}-grants. Run store defaults to ~/.${commandName}-runs.
+Machine store defaults to ~/.${commandName}-machines.
 Plug-in store defaults to ~/.config/${commandName}/plugins. Commands that compile a plan or resolve providers also take --plugin-store.
 Use ${commandName} ls to find the run ID when several runs match a tree.
 Pass --acp [--harness <name> | --harness-or-first-available <list>] --prompt <text> to enhance a command result with AI.
@@ -121,7 +125,7 @@ const shared: ParseArgsOptionsConfig = {
   prompt: text,
 };
 const sharedNames = new Set(['json', 'acp', 'harness', 'harness-or-first-available', 'prompt']);
-const acpDisallowedTypes = new Set(['up', 'trust', 'logins', 'watch', 'exec', 'image', 'approver']);
+const acpDisallowedTypes = new Set(['up', 'trust', 'logins', 'watch', 'exec', 'image', 'approver', 'machine']);
 
 function validAcpFlags<Printed, Result>(command: Command<CommandInput<Printed>, Result> | null, values: Values, positionals: readonly string[]): boolean {
   const hasAcp = values.acp === true;

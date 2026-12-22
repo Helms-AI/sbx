@@ -157,6 +157,30 @@ const noShell = () => new RunError('EXEC_SHELL', 'The service has no shell. Name
 const terminalSize = (): AttachRequest['size'] => (process.stdout.isTTY
   ? { rows: process.stdout.rows, columns: process.stdout.columns } : undefined);
 
+// One size at a time, and always the latest. Two requests at once could arrive in either order, and an engine can
+// refuse a size until the command runs.
+function sizeSender(session: Attached): () => Promise<void> {
+  let busy = false;
+  return async () => {
+    if (busy) return;
+    busy = true;
+    let sent = '';
+    for (let tries = 10; tries > 0;) {
+      const size = terminalSize();
+      const next = size ? `${size.rows}x${size.columns}` : sent;
+      if (!size || next === sent) break;
+      try {
+        await session.resize(size);
+        sent = next;
+      } catch {
+        tries--;
+        await delay(100, undefined, { ref: false });
+      }
+    }
+    busy = false;
+  };
+}
+
 async function inContainer({ record, options }: Session, id: string): Promise<number> {
   const { stdin, stdout, stderr } = process;
   const { tty, interactive, cwd } = options;
@@ -207,10 +231,8 @@ async function inContainer({ record, options }: Session, id: string): Promise<nu
       });
       attached = session;
       if (tty) {
-        resize = () => {
-          const size = terminalSize();
-          if (size) session.resize(size).catch(() => {});
-        };
+        const send = sizeSender(session);
+        resize = () => { void send(); };
         stdout.on('resize', resize);
         // The window may have changed while the command started, and some engines ignore the first size.
         resize();
