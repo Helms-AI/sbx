@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { createServer, type IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import test, { type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { newIdentity } from '../src/domain/identity.ts';
@@ -37,7 +38,7 @@ function frame(channel: number, data: Buffer): Buffer {
 /** An engine with one container. Its commands are processes of this machine, and it can be told to misbehave. */
 async function engine(socket: string, container: string, labels: () => Record<string, string>) {
   const execs = new Map<string, Exec>();
-  const state = { id: 'engine-1', running: true, shell: '/bin/sh', shellCode: 0, canEnd: true, refuse: false };
+  const state = { id: 'engine-1', running: true, shell: '/bin/sh', shellCode: 0, canEnd: true, refuse: false, missed: false };
   const server = createServer((request, response) => {
     void (async () => {
       const path = (request.url ?? '').replace('/v1.48', '');
@@ -85,7 +86,7 @@ async function engine(socket: string, container: string, labels: () => Record<st
     }
     if (script.includes('/proc/[0-9]*')) {
       const marked = [...execs.values()].filter(({ env }) => env.includes('SBX_EXEC_ID=' + String(args.at(-1))));
-      if (state.canEnd) for (const { child } of marked) child?.kill('SIGKILL');
+      if (state.canEnd && !state.missed) for (const { child } of marked) child?.kill('SIGKILL');
       finish(state.canEnd ? 0 : 1);
       return;
     }
@@ -175,7 +176,7 @@ async function fixture(t: TestContext) {
     return result;
   }
   const latest = () => present([...fake.execs.values()].at(-1));
-  return { fake, store, run, reply, labels, exec, start, refused, terminal, latest };
+  return { fake, path, tree, store, run, reply, labels, exec, start, refused, terminal, latest };
 }
 
 void test('exec passes streams, input, directory and exit code through an engine', async (t) => {
@@ -209,6 +210,10 @@ void test('a client that leaves ends its command, and says so when it cannot', a
   assert.equal((await leave('SIGTERM')).code, 143);
   assert.equal(f.latest().code, 0);
   assert.equal((await leave('SIGINT')).code, 130);
+  // The script finds nothing, but the engine still runs the command: it dropped its mark.
+  f.fake.state.missed = true;
+  assert.equal(textField(json((await leave('SIGTERM')).err), 'error', 'code'), 'EXEC_ABANDONED');
+  f.fake.state.missed = false;
   f.fake.state.canEnd = false;
   const abandoned = await leave('SIGHUP');
   assert.equal(textField(json(abandoned.err), 'error', 'code'), 'EXEC_ABANDONED');
@@ -247,4 +252,15 @@ void test('exec refuses a container, engine or run that is not the one it was ap
   // The run begins to stop while its approval is checked.
   f.reply.before = () => f.store.lock(f.run.id, () => f.store.save({ ...f.run, status: 'stopping' }));
   assert.equal(await f.refused([], ls), 'EXEC_UNAVAILABLE');
+});
+
+void test('a journal that cannot be read for a moment does not end a native command', async (t) => {
+  const f = await fixture(t);
+  f.reply.target = { workload: 'lamp', confinement: 'none', cwd: f.tree, environment: {}, withheld: [] };
+  const { child, seen, done } = f.start([], [process.execPath, '-e', 'console.log("up");setTimeout(()=>process.exit(6),6000)']);
+  while (!seen.out.includes('up') && child.exitCode === null) await once(child.stdout, 'data');
+  await chmod(f.path, 0o000);
+  await delay(2_500);
+  await chmod(f.path, 0o700);
+  assert.equal((await done).code, 6);
 });

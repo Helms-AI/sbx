@@ -26,7 +26,7 @@ async function fixture(t: TestContext, services: object, ...flags: string[]) {
   await enrollTrust({ tree }, authority, review.reviewId);
   const scope = ['--run-store', store, '--tree', tree];
 
-  async function sbx(args: string[], input?: Buffer) {
+  function begin(args: string[], input?: Buffer) {
     const [head, tail] = args.includes('--') ? [args.slice(0, args.indexOf('--')), args.slice(args.indexOf('--'))] : [args, []];
     const child = spawn(process.execPath, [launcher, ...head, ...scope, ...tail], { stdio: ['pipe', 'pipe', 'pipe'] });
     const chunks: { out: Buffer[]; err: Buffer[] } = { out: [], err: [] };
@@ -34,9 +34,12 @@ async function fixture(t: TestContext, services: object, ...flags: string[]) {
     child.stderr.on('data', (chunk: Buffer) => { chunks.err.push(chunk); });
     child.stdin.on('error', () => {});
     child.stdin.end(input);
-    await once(child, 'close');
-    return { code: child.exitCode, out: Buffer.concat(chunks.out).toString(), err: Buffer.concat(chunks.err).toString() };
+    const done = once(child, 'close').then(() => ({
+      code: child.exitCode, out: Buffer.concat(chunks.out).toString(), err: Buffer.concat(chunks.err).toString(),
+    }));
+    return { child, done };
   }
+  const sbx = (args: string[], input?: Buffer) => begin(args, input).done;
   const started = await sbx(['up', '--detach', '--grant-store', grantStore, ...flags]);
   assert.equal(started.code, 0, started.err);
   const id = textField(json(started.out), 'id');
@@ -44,6 +47,7 @@ async function fixture(t: TestContext, services: object, ...flags: string[]) {
     await sbx(['down', id]);
     await rm(base, { recursive: true, force: true });
   });
+  const start = (args: string[]) => begin(['exec', id, ...args]);
   const exec = (args: string[], input?: Buffer) => sbx(['exec', id, ...args], input);
   async function terminal(args: string[], steps: Step[]) {
     const [head, tail] = args.includes('--') ? [args.slice(0, args.indexOf('--')), args.slice(args.indexOf('--'))] : [args, []];
@@ -57,7 +61,7 @@ async function fixture(t: TestContext, services: object, ...flags: string[]) {
     return { output: textField(result, 'output'), code: field(result, 'code'), restored: field(result, 'restored') };
   }
   const status = async () => textField(json((await sbx(['status', id])).out), 'run', 'status');
-  return { base, tree, id, authority, review, sbx, exec, terminal, status };
+  return { base, tree, id, authority, review, sbx, exec, start, terminal, status };
 }
 const code = ({ err }: { err: string }) => textField(json(err.trim().split('\n').at(-1) ?? ''), 'error', 'code');
 
@@ -136,6 +140,14 @@ void test('closing the client, or the run, ends the command and never the other 
   await until(() => Promise.resolve(!alive(first)));
   assert.equal(await f.status(), 'ready');
 
+  // The command itself ends on the hang-up. What it started does not, and goes with it.
+  const parent = `require('child_process').spawn(process.execPath,['-e',${JSON.stringify(holds('child'))}],{stdio:'inherit'});setInterval(()=>{},1000)`;
+  const family = f.start(['--workload', 'moth', '--', process.execPath, '-e', parent]);
+  await until(async () => await pid('child') > 0);
+  family.child.kill('SIGHUP');
+  assert.equal((await family.done).code, 129);
+  await until(async () => !alive(await pid('child')));
+
   const running = f.exec(args('down'));
   await until(async () => await pid('down') > 0);
   await f.sbx(['down', f.id]);
@@ -170,5 +182,10 @@ void test('exec opens commands and terminals in a container and ends them with t
     [['expect', 'holding'], ['close']]);
   await until(async () => !/sleep 50\d/.test(await processes()));
   assert.match(await processes(), /sleep 600/);
+  // A command without the mark cannot be found, and sbx does not claim that it ended.
+  const bare = f.start([...lamp, '--', 'env', '-i', '/bin/sleep', '20']);
+  await until(async () => (await processes()).includes('/bin/sleep 20'));
+  bare.child.kill('SIGTERM');
+  assert.equal(code(await bare.done), 'EXEC_ABANDONED');
   assert.equal(await f.status(), 'ready');
 });
