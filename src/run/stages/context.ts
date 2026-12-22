@@ -20,7 +20,7 @@ export function comparable(plan: Context['plan']): string {
 }
 
 // The state that the stages of one managed run share. Every stage takes this object as its first argument.
-export function createContext({ plan, executables, plugins, imageGrants, run, prepared, log }: Checked<Prepared>,
+export function createContext({ plan, executables, plugins, imageGrants, run, prepared, log, output }: Checked<Prepared>,
   options: Options, authority: Grant, runtime: Runtime, processes: Context['processes'],
   verifyListener: Context['verifyListener']): Context {
   if (!prepared || !log) throw new RunError('RUN_START_FAILED', 'Managed execution requires preflight and a private log.');
@@ -80,9 +80,10 @@ export function createContext({ plan, executables, plugins, imageGrants, run, pr
     Object.values(workload.outputValues ?? {}).some(({ sensitive }) => sensitive) ||
     [...workload.environment.map(({ value }) => value), ...workload.argvData ?? [],
       ...workload.probe?.argv ?? []].some((data) => carriesSensitive(data, workload))).map(({ id }) => id));
+  for (const id of privateLogs) output?.note(id, 'OUTPUT_WITHHELD');
 
   return {
-    plan, plugins, run, log, options, authority, processes, verifyListener,
+    plan, plugins, run, log, output, options, authority, processes, verifyListener,
     root, order, workloads, jobs, paths, completed, watched, outputs, reloadClosure, builds, routeTargets,
     engine, clock, onReady, pollMs,
     endpoints, live, fixtures, listeners, seeds, jobStates, values, passwords, redact, containers,
@@ -134,10 +135,12 @@ export function publish(ctx: Context, status: RunStatus, reason: string | null =
 
 export async function captureContainerLogs(ctx: Context, force = false): Promise<void> {
   const { engine, log, clock, run, privateLogs, redact, logCursors } = ctx;
-  if (!engine?.logs || log.full || !force && clock() - ctx.loggedAt < 2_000) return;
+  // An engine that can stream fills the output records itself. See followContainers.
+  const records = engine?.follow ? undefined : ctx.output;
+  if (!engine?.logs || (log.full && !records) || !force && clock() - ctx.loggedAt < 2_000) return;
   ctx.loggedAt = clock();
   for (const { kind, id, logical } of run.resources()) {
-    if (kind !== 'container' || log.full || privateLogs.has(logical)) continue;
+    if (kind !== 'container' || (log.full && !records) || privateLogs.has(logical)) continue;
     try {
       const raw = await run.inspectResource(kind, id, (expected) => engine.logs(id, expected));
       if (!raw) continue;
@@ -146,6 +149,8 @@ export async function captureContainerLogs(ctx: Context, force = false): Promise
       const overlap = last ? output.lastIndexOf(last) : -1;
       const added = overlap === -1 ? output : output.slice(overlap + (last?.length ?? 0));
       log.append(Buffer.from(added));
+      if (last && overlap === -1) records?.note(logical, 'OUTPUT_INTERRUPTED');
+      records?.write(logical, 'combined', Buffer.from(added));
       const lastLine = output.lastIndexOf('\n', output.length - (output.endsWith('\n') ? 2 : 1));
       logCursors.set(id, output.slice(lastLine + 1));
     } catch {

@@ -153,6 +153,7 @@ function replacing<T extends object>(runtime: T, overrides: Partial<T>) {
  *   port. With it the suite also connects: loopback must answer, and no other address may.
  * @param {object} [options.engineOptions] Engine options this provider accepts for a workload. With them the
  *   suite also starts a workload that carries them.
+ * @param {boolean} [options.streams] Whether the engine must stream output.
  * @param {object[]} [options.unsafeOptions] Engine options this provider must refuse, one sample for each rule
  *   its schema keeps: a privilege, a host namespace, a host path, a device, a wider publication, a label.
  * @param {string | boolean} [options.skip] Skips the whole suite, with a reason.
@@ -179,7 +180,7 @@ export function shape(runtime: Pick<Engine, 'type' | 'capabilities'>, workloads:
 }
 
 function containerSuite({ describe, it, before, after }: Harness, name: string, {
-  open, image = 'busybox:1.37', listener, skip = false, timeout = 60_000, engineOptions, unsafeOptions = [],
+  open, image = 'busybox:1.37', listener, skip = false, timeout = 60_000, engineOptions, unsafeOptions = [], streams = false,
   command = ['sh', '-c', 'trap "exit 0" TERM; while :; do sleep 1; done'],
 }: ContainerOptions) {
   describe(`runtime conformance: ${name}`, { skip, timeout }, () => {
@@ -460,6 +461,33 @@ function containerSuite({ describe, it, before, after }: Harness, name: string, 
         await run.create('network', 'private');
         await run.create('container', 'lamp', { ...base, network: elsewhere('host') });
       }), (error) => field(error, 'code') === 'OWNERSHIP_MISMATCH' && noIssues(error));
+      assert.deepEqual((await s.down(store, record.id, { engine })).issues, []);
+    });
+
+    if (streams) it('streams the exact output of one container without holding up other calls', async (t) => {
+      const engine = await use(t);
+      assert.ok(engine.follow, 'the runtime can stream output');
+      const store = await s.store();
+      const script = 'printf "a\\303\\244\\n"; printf "warn\\n" >&2; sleep 2; printf last';
+      const { record, result: made } = await s.begin(store, { engine },
+        ({ run }) => launch(run, engine, { start: true, argv: ['sh', '-c', script] }));
+      const expected = expectedFor(record, made.container);
+      const seen: { stdout: Buffer[]; stderr: Buffer[] } = { stdout: [], stderr: [] };
+      const first = Promise.withResolvers<void>();
+      const following = engine.follow(made.container, expected, { signal: AbortSignal.timeout(20_000), live: true }, (stream, chunk) => {
+        seen[stream].push(chunk);
+        if (seen.stdout.length && seen.stderr.length) first.resolve();
+      });
+      await Promise.race([first.promise, following]);
+      assert.equal(required(await engine.inspect('container', made.container)).running, true, 'the stream is live');
+      // It ends with the container.
+      await following;
+      assert.deepEqual([Buffer.concat(seen.stdout).toString('hex'), Buffer.concat(seen.stderr).toString()], ['61c3a40a6c617374', 'warn\n']);
+      const again: Buffer[] = [];
+      await engine.follow(made.container, expected, { signal: AbortSignal.timeout(10_000), live: false }, (_stream, chunk) => { again.push(chunk); });
+      assert.equal(Buffer.concat(again).length, 13, 'a stopped container still has its output');
+      await assert.rejects(engine.follow(made.container, { ...expected, labels: stale(expected.labels) },
+        { signal: AbortSignal.timeout(10_000), live: false }, () => {}), mismatch);
       assert.deepEqual((await s.down(store, record.id, { engine })).issues, []);
     });
 

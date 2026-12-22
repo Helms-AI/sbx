@@ -44,6 +44,37 @@ function demultiplex(data: Buffer | null): string {
   return Buffer.concat(chunks).toString('utf8');
 }
 
+/** Splits the engine's framed output into its streams. A frame or its header may arrive in pieces. */
+export function frameDecoder(write: (stream: 'stdout' | 'stderr', chunk: Buffer) => void, unexpected: Failure): { push(chunk: Buffer): void; end(): void } {
+  let header = Buffer.alloc(0);
+  let left = 0;
+  let stream: 'stdout' | 'stderr' = 'stdout';
+  return {
+    push(chunk) {
+      for (let data = chunk; data.length;) {
+        if (left) {
+          const part = data.subarray(0, left);
+          left -= part.length;
+          data = data.subarray(part.length);
+          write(stream, part);
+          continue;
+        }
+        const missing = 8 - header.length;
+        header = Buffer.concat([header, data.subarray(0, missing)]);
+        data = data.subarray(missing);
+        if (header.length < 8) return;
+        if (![1, 2].includes(header[0] ?? 0) || header.readUIntBE(1, 3) !== 0) throw unexpected();
+        stream = header[0] === 1 ? 'stdout' : 'stderr';
+        left = header.readUInt32BE(4);
+        header = Buffer.alloc(0);
+      }
+    },
+    end() {
+      if (left || header.length) throw unexpected();
+    },
+  };
+}
+
 function execOutput(bytes: Buffer, unexpected: Failure): Execution {
   const streams: { 1: Buffer[]; 2: Buffer[] } = { 1: [], 2: [] };
   for (let offset = 0; offset < bytes.length;) {
@@ -198,6 +229,43 @@ export function apiBackend(socketPath: string, dialect: ApiDialect): DockerApi {
     });
   }
 
+  // A connection of its own: the shared agent has one socket, which an open stream would hold.
+  function stream(path: string, signal: AbortSignal, decoder: ReturnType<typeof frameDecoder>): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const req = request({ socketPath, path: api + path, method: 'GET', agent: false, signal });
+      const answered = setTimeout(() => req.destroy(unavailable()), 10_000);
+      req.once('response', (response) => {
+        clearTimeout(answered);
+        if (response.statusCode !== 200) {
+          req.destroy(new RunError('ENGINE_OPERATION', `${label} refused the requested operation.`));
+          return;
+        }
+        response.on('error', () => reject(unavailable()));
+        response.on('data', (chunk: Buffer) => {
+          try {
+            decoder.push(chunk);
+          } catch (error) {
+            req.destroy(error instanceof Error ? error : unexpected());
+          }
+        });
+        response.once('end', () => {
+          try {
+            decoder.end();
+            resolve();
+          } catch (error) {
+            reject(error);
+          }
+        });
+      });
+      req.once('error', (error) => reject(error instanceof RunError ? error : unavailable()));
+      req.once('close', () => {
+        clearTimeout(answered);
+        reject(unavailable());
+      });
+      req.end();
+    });
+  }
+
   function exactId(value: unknown): string {
     const id = field(value, 'Id');
     if (typeof id !== 'string' || !fullId.test(id)) throw unexpected();
@@ -347,6 +415,11 @@ export function apiBackend(socketPath: string, dialect: ApiDialect): DockerApi {
         '/logs?stdout=1&stderr=1&timestamps=1&tail=60', undefined, [200, 404], 1_000, true);
       if (value !== null && !Buffer.isBuffer(value)) throw unexpected();
       return demultiplex(value);
+    },
+    async follow(id, expected, { signal, live, since }, write) {
+      if (!(await confirm('container', id, expected))) return;
+      const query = `/logs?stdout=1&stderr=1&follow=${live ? 1 : 0}` + (since === undefined ? '' : `&since=${since}`);
+      await stream(objectPath('container', id) + query, signal, frameDecoder(write, unexpected));
     },
     async state(id, expected) {
       if (!(await confirm('container', id, expected))) return null;

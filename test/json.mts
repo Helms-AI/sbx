@@ -44,3 +44,9 @@ export function present<T>(value: T | undefined | null): T {
   assert.ok(value != null);
   return value;
 }
+
+export function numberField(value: Data, ...keys: (number | string)[]): number {
+  const item = field(value, ...keys);
+  assert.ok(typeof item === 'number', 'Expected a number at ' + keys.join('.'));
+  return item;
+}

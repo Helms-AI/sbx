@@ -1,3 +1,4 @@
+import { once } from 'node:events';
 import type { CommandInput, Values } from '../commands/dispatch.ts';
 import type { Flags, Instance, Opened, Engine } from '../wiring/bindings.ts';
 import type { Recovery, Resolution } from './recovery.ts';
@@ -9,7 +10,7 @@ import { asEngine, asProcesses } from '../wiring/index.ts';
 
 type PlannedIntent = Awaited<ReturnType<NonNullable<Engine>['plan']>>[number];
 interface RunValues extends Pick<Values, 'tree' | 'config' | 'compose' | 'input' | 'profile' | 'apply' | 'all' | 'watch' |
-  'plugin-store' | 'since' | 'heartbeat' | 'run-store' | 'grant-store' | 'docker-socket' | 'ttl' | 'detach'> { seed?: number }
+  'plugin-store' | 'since' | 'heartbeat' | 'run-store' | 'grant-store' | 'docker-socket' | 'ttl' | 'detach' | 'follow' | 'workload'> { seed?: number }
 interface Selection { store: string; tree?: string; all?: boolean; id?: string }
 type Cleanup = Report | (Resolution & {version: 1});
 type Stopped = Pick<RunRecord, 'id' | 'generation' | 'status'> & {
@@ -26,6 +27,7 @@ import { checkRun } from './checks.ts';
 import { startDetached } from './detach.ts';
 import { RunError } from './errors.ts';
 import { extendRun } from './extend.ts';
+import { followRunLog } from './follow.ts';
 import { readRunLogins } from './logins.ts';
 import { readRunLog } from './logs.ts';
 import { listRuns, runWorkloads } from './runtime.ts';
@@ -53,6 +55,12 @@ const detachedArguments = (values: RunValues): string[] => Object.entries(values
   .flatMap(([name, value]) => (value === true ? [`--${name}`] : [value].flat().map((item) => `--${name}=${item}`)));
 
 // A stream ends on Ctrl-C, or once its reader has gone away.
+// Prints a line and waits while the reader of standard output is behind.
+async function writeSlowly(write: CommandInput['out'], line: string, signal: AbortSignal): Promise<void> {
+  write(line);
+  if (process.stdout.writableNeedDrain && !signal.aborted) await once(process.stdout, 'drain', { signal }).catch(() => {});
+}
+
 async function untilInterrupted(stream: (signal: AbortSignal) => Promise<void>): Promise<void> {
   const stop = new AbortController();
   const cancel = () => stop.abort();
@@ -85,7 +93,11 @@ export async function runCommand(command: string, values: RunValues, id: string 
   if (command === 'logins') return readRunLogins(options);
   if (command === 'logs') {
     if (!id) throw new DiscoveryError('RUN_NOT_FOUND', 'Expected a run ID.');
-    return readRunLog({ ...options, id });
+    if (!values.follow) return readRunLog({ ...options, id });
+    await untilInterrupted((signal) => followRunLog({
+      ...options, id, signal, write: (line) => writeSlowly(write, line, signal), workload: values.workload, since: values.since,
+    }));
+    return;
   }
   if (command === 'check') return checkRun(options);
   if (command === 'extend') {

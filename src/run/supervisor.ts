@@ -21,6 +21,7 @@ import { runVersion, scopedTree, selectRun } from './store.ts';
 import { launchContainers } from './containers.ts';
 import { lifetimeOf } from './lifetime.ts';
 import { openEventLog, openRunLog } from './logs.ts';
+import { openOutput, type OutputWriter } from './output.ts';
 import { reopenProvider } from './providers.ts';
 
 import { issue, journalController, move } from './controller.ts';
@@ -42,6 +43,7 @@ export interface Checked<TPrepared> extends Omit<ApprovedPlan, 'report' | 'mount
   run: Run;
   prepared: TPrepared | undefined;
   log: ReturnType<typeof openRunLog> | undefined;
+  output?: OutputWriter | undefined;
 }
 interface Started<T> { record: RunRecord; result: T }
 interface Containers { publications: (Publication & {workload: string})[] }
@@ -92,16 +94,20 @@ export async function superviseRun<TIntent extends object, TPrepared, TResult>(o
       const controller = journalController(store, record, engine, emit, plan);
       let log;
       let eventLog;
+      let output;
       try {
         if (managed) {
           log = openRunLog(controller.run.logPath);
+          output = openOutput(store.outputPath(record.id), [
+            ...plan.workloads.filter(({ active }) => active), ...plan.jobs.filter(({ status }) => status !== 'inactive'),
+          ].map(({ id }) => id), clock);
           eventLog = openEventLog(store.eventsPath(record.id));
           if (!eventLog) throw new RunError('RUN_LOG_INVALID', 'Could not open the run event log.');
           events.subscribe(eventLog.append);
           await mkdir(controller.run.workPath, { mode: 0o700 });
         }
         emit('status', { from: null, to: 'starting', reason: null });
-        const result = await effect({ plan, executables, plugins, imageGrants, run: controller.run, prepared, log });
+        const result = await effect({ plan, executables, plugins, imageGrants, run: controller.run, prepared, log, output });
         await controller.close();
         if (managed) return await reconcile(store, record, { engine, processes, emit, sender: true });
         await move(store, record, 'unknown', emit);
@@ -122,6 +128,7 @@ export async function superviseRun<TIntent extends object, TPrepared, TResult>(o
         throw failure;
       } finally {
         log?.close();
+        output?.close();
         eventLog?.close();
       }
     }, true);

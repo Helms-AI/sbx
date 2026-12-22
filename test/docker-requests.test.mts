@@ -39,10 +39,11 @@ async function snapshots(): Promise<Record<string, Request[]>> {
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:http';
+import { createServer, type ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { containerLauncher } from '../src/run/containers.ts';
 import { dockerBackend } from '../src/run/docker.ts';
@@ -383,6 +384,34 @@ async function responseFixture(t: TestContext) {
   return { api, calls, deletes, respond, id, expected, execId, stream, disappear, connections: () => connections };
 }
 
+async function followFixture(t: TestContext, status = 200) {
+  const base = await realpath(await mkdtemp(join(tmpdir(), 'sbx-follow-')));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const socket = join(base, 's');
+  const id = hex('owned');
+  const expected = { id, labels: { owner: 'test' } };
+  const opened = Promise.withResolvers<ServerResponse>();
+  const stream = { opened: opened.promise, url: '' };
+  let connections = 0;
+  const server = createServer((request, response) => {
+    if (request.url?.includes('/logs?')) {
+      stream.url = request.url;
+      response.writeHead(status);
+      response.flushHeaders();
+      opened.resolve(response);
+    } else response.end(JSON.stringify([{ Id: id, Labels: expected.labels, State: 'running' }]));
+  });
+  server.on('connection', () => { connections++; });
+  await new Promise<void>(resolve => server.listen(socket, resolve));
+  const api = dockerBackend(socket);
+  t.after(() => {
+    api.close();
+    server.closeAllConnections();
+    server.close();
+  });
+  return { api, id, expected, stream, connections: () => connections };
+}
+
 function frame(channel: number, text: string): Buffer {
   const data = Buffer.from(text);
   const header = Buffer.alloc(8);
@@ -436,6 +465,50 @@ void test('Docker reads framed logs and refuses inconsistent state or a replacem
   assert.equal(await api.logs(id, expected), '');
   await assert.rejects(api.start(id, expected), { code: 'OWNERSHIP_MISMATCH' });
   await assert.rejects(api.exec(id, expected, ['true']), { code: 'OWNERSHIP_MISMATCH' });
+});
+
+void test('Docker follows exact output on its own connection while other calls are answered', async t => {
+  const { api, id, expected, stream, connections } = await followFixture(t);
+  const seen: [string, string][] = [];
+  const stop = new AbortController();
+  const following = api.follow(id, expected, { signal: stop.signal, live: true, since: 7 }, (name, chunk) => { seen.push([name, chunk.toString('hex')]); });
+  const response = await stream.opened;
+  assert.match(stream.url, /follow=1&since=7$/);
+  // A header and a body in pieces, and bytes that are not text.
+  const bytes = Buffer.concat([frame(1, 'ab'), frame(2, 'c')]);
+  for (const byte of bytes) response.write(Buffer.from([byte]));
+  const raw = frame(1, 'xy');
+  raw[8] = 0xff;
+  response.write(raw);
+  while (Buffer.from(seen.map(([, hex]) => hex).join(''), 'hex').length < 5) await delay(5);
+  assert.equal((await api.inspect('container', id))?.id, id);
+  assert.equal(connections(), 2);
+  const text = (name: string) => seen.filter(([from]) => from === name).map(([, hex]) => hex).join('');
+  assert.deepEqual([text('stdout'), text('stderr')], ['6162ff79', '63']);
+  stop.abort();
+  await assert.rejects(following, { code: 'ENGINE_UNAVAILABLE' });
+});
+
+void test('a followed stream ends with its container and refuses a broken frame', async t => {
+  for (const [body, code] of [[frame(1, 'done'), undefined], [frame(1, 'cut').subarray(0, 9), 'ENGINE_RESPONSE'],
+    [Buffer.from('not framed at all'), 'ENGINE_RESPONSE']] as const) {
+    const { api, id, expected, stream } = await followFixture(t);
+    const following = api.follow(id, expected, { signal: AbortSignal.timeout(5_000), live: true }, () => {});
+    void stream.opened.then((response) => response.end(body));
+    await (code ? assert.rejects(following, { code }) : following);
+  }
+});
+
+void test('following reports a refusal and a lost engine, and has nothing to say about a container that is gone', async t => {
+  const refused = await followFixture(t, 409);
+  const options = { signal: AbortSignal.timeout(5_000), live: false };
+  await assert.rejects(refused.api.follow(refused.id, refused.expected, options, () => {}), { code: 'ENGINE_OPERATION' });
+  const lost = await followFixture(t);
+  const following = lost.api.follow(lost.id, lost.expected, options, () => {});
+  void lost.stream.opened.then((response) => response.destroy());
+  await assert.rejects(following, { code: 'ENGINE_UNAVAILABLE' });
+  const gone = hex('gone');
+  await lost.api.follow(gone, { ...lost.expected, id: gone }, options, () => assert.fail('unexpected output'));
 });
 
 void test('Docker validates local image metadata, filters labels and classifies failed responses', async t => {

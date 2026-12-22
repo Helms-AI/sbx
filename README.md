@@ -49,6 +49,7 @@ and the reference.
   - [`up`, `ls`, `check`, `logs` and `logins`](#up-ls-check-logs-and-logins)
   - [Lifetimes and background runs](#lifetimes-and-background-runs)
   - [`status`](#status)
+  - [`logs --follow`](#logs---follow)
   - [`down` and `gc`](#down-and-gc)
   - [`recipes`, `providers`, `config`, `detect` and `plugin`](#recipes-providers-config-detect-and-plugin)
 - [Engines](#engines)
@@ -1145,7 +1146,8 @@ operator prompts also go to stderr. `sbx --help` prints the usage, and
 | `extend <run-id> --ttl <seconds> [--run-store] [--tree]` | Keeps a live run for at least that many seconds from now. | `sbx extend "$run_id" --ttl 600 --tree "$checkout"` |
 | `check [<run-id>] [--run-store] [--tree]` | Runs the approved checks of a live run. | `sbx check --tree "$checkout"` |
 | `logins [<run-id>] [--run-store] [--tree]` | Prints the test logins of a live run. | `sbx logins --tree "$checkout"` |
-| `logs <run-id> [--run-store] [--tree]` | Prints the run log, at most 128 KiB. | `sbx logs "$run_id" --tree "$checkout"` |
+| `logs <run-id> [--run-store] [--tree]` | Prints the start of the run log, at most 128 KiB. | `sbx logs "$run_id" --tree "$checkout"` |
+| `logs <run-id> --follow [--workload <id>] [--since <cursor>] [--run-store] [--tree]` | Prints the kept output of each workload as JSON lines, then new output as it arrives. | `sbx logs "$run_id" --follow --tree "$checkout"` |
 | `down [<run-id>] [--run-store] [--tree] [--docker-socket]` | Stops a run and cleans it up from its journal. | `sbx down --tree "$checkout"` |
 | `gc [--run-store] [--tree] [--docker-socket] [--apply]` | Previews the runs that can be collected. `--apply` cleans them up. | `sbx gc --apply --tree "$checkout"` |
 | `recipes [--tree]` | Lists the built-in recipes. With `--tree`, adds the repo's recipes and the recipe each image matched. | `sbx recipes --tree test/fixtures/kiln` |
@@ -1179,7 +1181,9 @@ operator prompts also go to stderr. `sbx --help` prints the usage, and
 | `--write` | `init` | Creates the overlay file. It never replaces a file. |
 | `--detect`, `--app <directory>`, `--env-templates`, `--suggest`, `--suggest-file <pattern>` | `init`, `detect` | See [Detection](#detection). `--suggest-file` needs `--suggest`. With `--detect`, `init` takes no `--config`, `--compose` or `--plugin-store`. |
 | `--all` | `ls`, `watch` | Selects the whole store. Not with `--tree`. |
-| `--since <cursor>` | `watch` | Resumes after the line that carried the cursor. |
+| `--since <cursor>` | `watch`, `logs --follow` | Resumes after the line that carried the cursor. |
+| `--follow` | `logs` | Streams output until the run ends. |
+| `--workload <id>` | `logs --follow` | Selects one workload or job. |
 | `--heartbeat <seconds>` | `watch` | Seconds of silence before a `heartbeat` line, from 1 to 3600. Defaults to 15. |
 | `--watch` | `status` | Follows the run's events. |
 | `--apply` | `gc` | Cleans up the listed runs. |
@@ -1355,6 +1359,44 @@ only as a private regular file owned by your account and never follows a
 link. It reads no further than the 256 KiB limit and prints the `truncated`
 line when there is one. A run that never reaches a final state keeps the
 watch open until Ctrl-C.
+
+### `logs --follow`
+
+`sbx logs "$run_id" --follow` prints one JSON object per line with `version`,
+`type` and `cursor`. It starts with the output sbx kept, continues with new
+output, and ends when the run does. On a finished run it prints what was kept
+and exits 0.
+
+| `type` | Meaning |
+| --- | --- |
+| `output` | Output of one `workload`, a service or a job. `stream` is `stdout`, `stderr` or `combined`. `data` holds the bytes in Base64, because output need not be text and a chunk can end inside a character. They are exact for native processes. For containers they are what the engine stored, and Docker replaces bytes that are not valid UTF-8. |
+| `gap` | Output is missing here. `reason` says why. |
+| `end` | The run ended. `status` is its final state. |
+
+`output` and `gap` lines also carry `at` and `sequence`. The sequence counts the
+records of one workload. Lines of one workload are in order. Lines of different
+workloads are merged by time. To resume, pass the `cursor` of the last line you
+handled to `--since`.
+
+| `reason` | Meaning |
+| --- | --- |
+| `OUTPUT_DROPPED` | `dropped` records are gone. sbx keeps between 1 and 2 MiB of the newest records for each workload, and older ones make room. |
+| `OUTPUT_INTERRUPTED` | The engine's stream broke, the container started again, or sbx stopped the container. Output may be missing or repeated at this point. What a container writes while sbx stops it is not recorded. |
+| `OUTPUT_WITHHELD` | The workload receives a secret, so sbx records none of its output. |
+
+Test passwords, generated values and secrets are replaced with `[redacted]`, even
+when one is split between two chunks. Docker and Podman stream as output arrives.
+Kubernetes and plug-in engines are read every two seconds once the run is ready,
+at most 60 lines at a time, with both streams as `combined`.
+
+A reader that falls behind doesn't slow the run. It gets an `OUTPUT_DROPPED` line
+for what it missed.
+
+The kept output stays in the run store after the run ends, in a private directory
+beside the run log. `down` and `gc` don't delete it.
+
+`sbx logs` without `--follow` is unchanged: one JSON document with the first 128
+KiB of the whole run.
 
 ### `watch`
 
@@ -2176,7 +2218,7 @@ sbx doctor --acp --harness-or-first-available=claude,codex,antigravity \
 
 - **Exact schema contract:** The AI receives `{ request, originalResponse, responseSchema, instruction }` with no tools, filesystem access, or terminal. Its reply is validated with Ajv against the command's output schema before printing (`--help` returns a plain string without `--json`, and `{ version: 1, usage }` with `--json`). The command's deterministic exit code (`0` or `1`) is preserved.
 - **Ordered failover (`--harness-or-first-available`):** Tries each listed harness in exact user-given order until one is available and returns a schema-valid response. If none succeed, sbx exits `2` and lists every tried harness and failure code under `error.attempts`.
-- **Forbidden commands:** `--acp` is rejected (`INVALID_ARGUMENT`, exit `2`) on `up`, `trust`, `logins`, `watch`, `status --watch`, and `spi context-provider`.
+- **Forbidden commands:** `--acp` is rejected (`INVALID_ARGUMENT`, exit `2`) on `up`, `trust`, `logins`, `watch`, `status --watch`, `logs --follow`, and `spi context-provider`.
 
 ### Harness SPI integrations
 
@@ -3029,7 +3071,9 @@ the `reason` of a state change.
 | `RUN_STORE` | The run store is not a directory you own with mode 0700 outside the checkout and the grant store. |
 | `RUN_RECORD_INVALID`, `RUN_RECORD_LIMIT` | The journal is invalid or belongs to another store, or is over 1 MiB. |
 | `RUN_LOG_UNAVAILABLE`, `RUN_EVENTS_UNAVAILABLE`, `RUN_LOGINS_UNAVAILABLE` | The run has no log, no events file, or no logins because it stopped. |
-| `RUN_LOG_INVALID` | The events file is not a private regular file. |
+| `RUN_LOG_INVALID` | The events file or an output file is not a private regular file. |
+| `LOG_CURSOR` | The `--since` cursor of `logs --follow` is invalid or belongs to another run. |
+| `LOG_WORKLOAD` | `--workload` names no active workload or job of the run. |
 | `RUN_UNSUPPORTED` | The plan is valid and this runner can't run it. The message names the field, such as a missing input default or more than 32 checks. |
 | `RUN_START_FAILED`, `RUN_CANCELLED` | The run stopped during startup, or was cancelled. |
 | `RUN_CLEANUP_PENDING` | The run stopped and cleanup did not finish. `issues` lists why. Run `down` or `gc --apply`. |

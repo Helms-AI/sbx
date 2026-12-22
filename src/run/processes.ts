@@ -26,7 +26,7 @@ interface Journal {
   retireProcess(identity: ProcessIdentity): Promise<void>;
 }
 interface Capture { (data: Buffer): void; flush?(): void }
-type Filter = (log: Capture) => Capture;
+type Filter = (log: Capture, stream: 'stdout' | 'stderr') => Capture;
 export interface ProcessAdapter {
   inspect(pid: number, identity?: ProcessIdentity, directory?: string): Promise<Observed | null | undefined>;
   stop(handle: ProcessHandle): Promise<void>;
@@ -104,8 +104,9 @@ export function processAdapter(): ProcessAdapter {
         started.resolve(false);
         drained.resolve();
       });
-      for (const stream of [child.stdout, child.stderr]) {
-        const capture = filter ? filter(log) : log;
+      for (const name of ['stdout', 'stderr'] as const) {
+        const stream = child[name];
+        const capture = filter ? filter(log, name) : log;
         stream?.on('data', capture);
         if (capture.flush) stream?.once('end', capture.flush);
       }

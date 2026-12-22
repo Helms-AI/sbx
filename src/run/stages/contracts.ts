@@ -15,6 +15,7 @@ import type { Exports, PrivateOutput } from '../exports.ts';
 import type { Gateway } from '../gateway.ts';
 import type { RunStatus } from '../journal.ts';
 import type { RunLog } from '../logs.ts';
+import type { OutputWriter } from '../output.ts';
 import type { Reader, Verifier } from '../ownership.ts';
 import type { Prepared } from '../preflight.ts';
 import type { ProcessAdapter, ProcessHandle } from '../processes.ts';
@@ -22,7 +23,7 @@ import type { Values } from '../values.ts';
 
 export interface Options extends PlanRequest { seed?: number; machine?: Machine }
 export interface Grant extends Authority { imageSettings?: Readonly<Record<string, {type: string; options: Settings}>> }
-export interface Operations extends Engine, Pick<DockerApi, 'logs' | 'state' | 'exec'> {
+export interface Operations extends Engine, Pick<DockerApi, 'logs' | 'state' | 'exec'>, Partial<Pick<DockerApi, 'follow'>> {
   forward?(id: string, expected: Expected, ports: {target: number; port: number}): Promise<Launch>;
 }
 export interface Runtime {
@@ -67,7 +68,7 @@ interface Summary {
 }
 interface Ready extends Summary { version: 1; id: string; generation: string; status: 'ready' | 'degraded'; revision: string | null }
 export interface Context extends Omit<Prepared, 'mounts'> {
-  plan: Plan; plugins: ApprovedPlan['plugins']; run: Run; log: RunLog; options: Options; authority: Grant;
+  plan: Plan; plugins: ApprovedPlan['plugins']; run: Run; log: RunLog; output: OutputWriter | undefined; options: Options; authority: Grant;
   processes: ProcessAdapter; verifyListener: Verifier; engine: Operations | undefined;
   clock: () => number; onReady: Runtime['onReady']; pollMs: number;
   endpoints: Map<string, Endpoint[]>; live: Map<string, Current>; fixtures: Map<string, Exports>;

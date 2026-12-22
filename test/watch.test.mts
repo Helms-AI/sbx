@@ -136,6 +136,13 @@ void test('watch reports events it cannot replay and refuses a cursor it did not
 
   const other = await fixture(t);
   const refuse = (since: string, target = f) => assert.rejects(connect(target, () => true, { since }), { code: 'WATCH_CURSOR' });
+  // Every part of a cursor is checked, because it comes from outside.
+  const known = newIdentity('run');
+  for (const value of [null, [], [2, null, 1, 1, []], [1, 7, 1, 1, []], [1, null, -1, 1, []], [1, null, 1, 'x', []], [1, null, 1, 1, {}],
+    [1, null, 1, 1, [7]], [1, null, 1, 1, [[known]]], [1, null, 1, 1, [['../x', 'g', 0]]], [1, null, 1, 1, [[known, 7, 0]]], [1, null, 1, 1, [[known, 'g', -1]]]]) {
+    await refuse(Buffer.from(JSON.stringify(value)).toString('base64url'));
+  }
+  await refuse('a'.repeat(2_000_000));
   await refuse(last(before), other);
   for (const bad of ['nonsense', Buffer.from('{}').toString('base64url'), Buffer.from('null').toString('base64url'), 'x'.repeat(200_000)]) await refuse(bad);
 });

@@ -6,23 +6,22 @@ import type { Prepared } from './preflight.ts';
 import type { RunEvent } from './events.ts';
 import type { Notification } from '../spi/ports.ts';
 import { failureCode } from './recovery.ts';
-import { extendedExpiry } from './lifetime.ts';
 import { references } from './values.ts';
 import { mkdir } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { publishRunNotification, resolveRunSecrets } from '../spi/contracts.ts';
-import { openControl } from './control.ts';
 import { RunError } from './errors.ts';
 import { createEvents } from './events.ts';
 import { listenerVerifier, ownershipCode } from './ownership.ts';
 import { prepareRuntime } from './preflight.ts';
 import { runtimeProviders } from './providers.ts';
 import { buildBatch, reload, signatures } from './stages/builds.ts';
-import { executeChecks } from './stages/checks.ts';
-import { captureContainerLogs, required, createContext, liveStatus, publish } from './stages/context.ts';
+import { captureContainerLogs, required, createContext, publish } from './stages/context.ts';
 import { startControl } from './stages/lifecycle.ts';
 import { launchListeners } from './stages/listeners.ts';
+import { followContainers } from './stages/output.ts';
 import { awaitReadiness, checkDependencies, health } from './stages/readiness.ts';
+import { openRequests } from './stages/requests.ts';
 import { start } from './stages/start.ts';
 import { runVersion } from './store.ts';
 import { superviseRun } from './supervisor.ts';
@@ -103,29 +102,10 @@ async function execute(checked: Checked<Prepared>, options: Options, authority: 
   let stopControl;
   let checkable = false;
   const control = startControl(ctx);
+  const following = followContainers(ctx);
 
   try {
-    stopControl = await openControl(run, signal, {
-      check: async (batchSignal) => {
-        if (!checkable) throw new RunError('CHECK_UNAVAILABLE', 'The run is not ready for checks.');
-        return { checks: await executeChecks(ctx, batchSignal) };
-      },
-      status: () => ({ status: liveStatus(ctx) }),
-      async extend(_signal, _replied, seconds) {
-        const expiresAt = await run.extend((current) => {
-          signal.throwIfAborted();
-          return extendedExpiry(current, plan.instance, seconds, ctx.clock());
-        });
-        // The run may have begun to stop while the new expiry was being saved.
-        signal.throwIfAborted();
-        return { expiresAt };
-      },
-      // Stops the run as a stop file does, once the reply that accepts the request has left.
-      drain(_signal, replied) {
-        void replied.then(() => cancel.abort());
-        return { accepted: true };
-      },
-    });
+    stopControl = await openRequests(ctx, () => checkable);
     await Promise.all([mkdir(home, { mode: 0o700 }), mkdir(tmp, { mode: 0o700 })]);
     if (plan.identities?.length) await run.saveIdentities(values.identities);
     await launchListeners(ctx);
@@ -192,7 +172,7 @@ async function execute(checked: Checked<Prepared>, options: Options, authority: 
     cancel.abort();
     await Promise.all([stopControl?.(), ...[...listeners.values()].map(({ close }) => close())]);
     await control;
-    await captureContainerLogs(ctx, true);
+    await Promise.all([captureContainerLogs(ctx, true), following.close()]);
   }
   if (ctx.controlFailure) throw ctx.controlFailure;
 }

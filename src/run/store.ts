@@ -155,6 +155,7 @@ export async function openRunStore(input: string, { initialize = false, create =
     id: storeId,
     ...volumeFiles(path, storeId, { readJSON, atomicJSON, withLock, invalidStore, invalidRecord }),
     logPath: (id) => base(id) + '.log',
+    outputPath: (id) => base(id) + '.output',
     eventsPath: (id) => base(id) + '.events.jsonl',
     workPath: (id) => base(id) + '.work',
     async saveIdentities(id: string, identities: Logins): Promise<void> {

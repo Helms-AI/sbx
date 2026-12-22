@@ -12,7 +12,9 @@ import { captureContainerLogs, createContext, required } from '../src/run/stages
 import { inspectPublication, inspect } from '../src/run/stages/readiness.ts';
 import { endpointFor } from '../src/run/stages/listeners.ts';
 import { runJob, waitContainer } from '../src/run/stages/jobs.ts';
+import { followContainers } from '../src/run/stages/output.ts';
 import { start } from '../src/run/stages/start.ts';
+import { setTimeout as delay } from 'node:timers/promises';
 import { inertRun } from './fixtures/inert-run.ts';
 
 async function fixture(t: TestContext) {
@@ -159,4 +161,110 @@ void test('image capability mismatch prevents launch and a completed container t
   data.stateCalls = 1;
   await assert.rejects(start(ctx, app), { code: 'JOB_FAILED', step: 'app' });
   assert.equal(ctx.live.has('app'), false);
+});
+
+void test('polled output keeps a record of its own past the log limit and marks a poll that missed lines', async (t) => {
+  const { ctx, data } = await fixture(t);
+  const seen: string[] = [];
+  ctx.output = { write: (id, stream, chunk) => { seen.push(`${id} ${stream} ${chunk.toString()}`); }, note: (id, reason) => { seen.push(`${id} ${reason}`); }, close() {} };
+  ctx.log = { ...ctx.log, full: true };
+  data.text = 'one\ntwo\n';
+  await captureContainerLogs(ctx, true);
+  data.text = 'two\nthree\n';
+  await captureContainerLogs(ctx, true);
+  data.text = 'nine\n';
+  await captureContainerLogs(ctx, true);
+  assert.deepEqual(seen, ['app combined one\ntwo\n', 'app combined three\n', 'app OUTPUT_INTERRUPTED', 'app combined nine\n']);
+});
+void test('followed output survives a broken stream, hides secrets and collects last words before it closes', async (t) => {
+  const { ctx, data, live } = await fixture(t);
+  const seen: string[] = [];
+  ctx.output = { write: (id, stream, chunk) => { seen.push(`${id} ${stream} ${chunk.toString()}`); }, note: (id, reason) => { seen.push(`${id} ${reason}`); }, close() {} };
+  ctx.passwords.push('hide');
+  const requests: { live: boolean; since?: number }[] = [];
+  assert.ok(ctx.engine);
+  ctx.engine = { ...ctx.engine, async follow(_id, _expected, { signal, ...request }, write) {
+    requests.push(request);
+    if (requests.length === 1) {
+      write('stdout', Buffer.from('my hi'));
+      write('stderr', Buffer.from('oops'));
+      write('stdout', Buffer.from('de ok'));
+      throw new Error('the engine went away');
+    }
+    write('stdout', Buffer.from('back'));
+    await delay(20_000, undefined, { signal });
+  } };
+  const following = followContainers(ctx);
+  for (const limit = Date.now() + 5_000; Date.now() < limit && !seen.some((line) => line.endsWith('back'));) await delay(10);
+  // The stream of a running container would never end, so closing does not wait for it.
+  const asked = Date.now();
+  await following.close();
+  assert.ok(Date.now() - asked < 900);
+  assert.deepEqual(seen, ['app stdout my ', 'app stderr oops', 'app stdout [redacted]', 'app stdout  ok', 'app OUTPUT_INTERRUPTED', 'app stdout back',
+    // It still runs, so what it writes while it stops is not recorded.
+    'app OUTPUT_INTERRUPTED']);
+  assert.deepEqual(requests, [{ live: true }, { live: true, since: 5 }]);
+
+  // A container that failed at once is read when the run closes, even if no stream was opened in time.
+  seen.length = 0;
+  live.running = false;
+  ctx.engine = { ...ctx.engine, async follow(_id, _expected, request, write) {
+    if (!request.live) write('stderr', Buffer.from('fatal'));
+  } };
+  await followContainers(ctx).close();
+  assert.deepEqual(seen, ['app stderr fatal']);
+  ctx.privateLogs.add('app');
+  await followContainers(ctx).close();
+  assert.equal(seen.length, 1);
+  assert.equal(data.captured, '');
+});
+void test('output written between a broken stream and the exit of its container is still collected', async (t) => {
+  for (const closeEarly of [false, true]) {
+    const { ctx, live } = await fixture(t);
+    const seen: string[] = [];
+    ctx.output = { write: (id, stream, chunk) => { seen.push(`${id} ${stream} ${chunk.toString()}`); }, note: (id, reason) => { seen.push(`${id} ${reason}`); }, close() {} };
+    assert.ok(ctx.engine);
+    let calls = 0;
+    ctx.engine = { ...ctx.engine, async follow(_id, _expected, _request, write) {
+      if (++calls === 1) {
+        write('stdout', Buffer.from('start'));
+        live.running = false;
+        throw new Error('the engine went away');
+      }
+      write('stderr', Buffer.from('fatal'));
+      return Promise.resolve();
+    } };
+    const following = followContainers(ctx);
+    for (const limit = Date.now() + 5_000; Date.now() < limit && (closeEarly ? !seen.length : calls < 2);) await delay(10);
+    await following.close();
+    assert.deepEqual(seen, ['app stdout start', 'app OUTPUT_INTERRUPTED', 'app stderr fatal']);
+    // A stream that ended with its container is complete, so it is not read again.
+    assert.equal(calls, 2);
+  }
+});
+void test('a stream resumes from its last output, not from its last failure, and always closes', async (t) => {
+  const { ctx } = await fixture(t);
+  let now = 5_000;
+  ctx.clock = () => now;
+  ctx.output = { write() {}, note() {}, close() {} };
+  const requests: (number | undefined)[] = [];
+  let open = 0;
+  assert.ok(ctx.engine);
+  ctx.engine = { ...ctx.engine, async follow(_id, _expected, { signal, since }, write) {
+    requests.push(since);
+    if (requests.length === 1) write('stdout', Buffer.from('start'));
+    if (requests.length < 3) {
+      now += 60_000;
+      throw new Error('the engine went away');
+    }
+    open++;
+    await delay(20_000, undefined, { signal }).finally(() => { open--; });
+  } };
+  const following = followContainers(ctx);
+  for (const limit = Date.now() + 5_000; Date.now() < limit && !open;) await delay(10);
+  assert.deepEqual(requests, [undefined, 5, 5]);
+  // The engine stops answering just as the run closes.
+  ctx.run.inspectResource = () => Promise.reject(new Error('unavailable'));
+  await following.close();
+  assert.equal(open, 0);
 });
