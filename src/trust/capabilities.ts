@@ -29,7 +29,7 @@ const denialCodes: Partial<Record<Kind, string>> = {
   frontend: 'TRUST_FRONTEND', seed: 'TRUST_SEED', image: 'TRUST_IMAGE', mount: 'TRUST_MOUNT', build: 'TRUST_BUILD', path: 'TRUST_PATH', input: 'TRUST_INPUT',
   executable: 'TRUST_EXECUTABLE', plugin: 'TRUST_PLUGIN', network: 'TRUST_NETWORK', alias: 'TRUST_NETWORK',
   publication: 'TRUST_NETWORK', endpoint: 'TRUST_NETWORK', listener: 'TRUST_NETWORK', route: 'TRUST_NETWORK',
-  engineOptions: 'TRUST_ENGINE_OPTIONS', imageSource: 'TRUST_IMAGE_SOURCE', secret: 'TRUST_SECRET',
+  engineOptions: 'TRUST_ENGINE_OPTIONS', imageSource: 'TRUST_IMAGE_SOURCE', secret: 'TRUST_SECRET', exec: 'TRUST_EXEC',
 };
 
 /**
@@ -166,6 +166,8 @@ export async function resolveCapabilities(plan: Plan, executableDirs: readonly s
     }
     for (const alias of networkAliases ?? []) add('alias', id, { alias }, location);
     add('command', id, { phase: 'container' }, location, { argv: argvData ?? argv, entrypoint });
+    // While the run lives, `exec` can start any command here, and a terminal.
+    if (required(workloads.get(id)).origin !== 'job') add('exec', id, { command: 'any', confinement: 'container' }, location);
   }
 
   for (const { id, cwd, executable, endpoint: binding, watch } of capabilities.native) {
@@ -178,6 +180,7 @@ export async function resolveCapabilities(plan: Plan, executableDirs: readonly s
     }
     if (binding) endpoint('endpoint', id, binding, location);
     await hostCommand(id, 'native', executable, argvData, location);
+    if (workload.origin !== 'job') add('exec', id, { command: 'any', confinement: 'none' }, location);
   }
 
   for (const { id, stage, enabledBy, onFailure, timeoutMs, consumers, ...job } of capabilities.jobs) {

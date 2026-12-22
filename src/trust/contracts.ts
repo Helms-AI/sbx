@@ -18,7 +18,7 @@ export interface Launcher extends Executable { packageSha256: string; node: Exec
 export const kinds = ['persistentVolume', 'frontend', 'seed', 'image', 'mount', 'build', 'path', 'input',
   'executable', 'plugin', 'network', 'alias', 'publication', 'endpoint', 'listener', 'route',
   'engineOptions', 'imageSource', 'secret', 'command', 'lifetime', 'identity', 'job', 'probe',
-  'check', 'environment', 'output'] as const;
+  'check', 'environment', 'output', 'exec'] as const;
 export type Kind = typeof kinds[number];
 export type ScopeField = string | number | boolean | null | undefined | readonly ScopeField[] | Scope;
 export interface Scope { readonly [key: string]: ScopeField }

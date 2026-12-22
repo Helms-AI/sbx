@@ -66,6 +66,10 @@ export interface Values {
   detach?: boolean;
   follow?: boolean;
   workload?: string;
+  interactive?: boolean;
+  tty?: boolean;
+  shell?: boolean;
+  cwd?: string;
   acp?: boolean;
   prompt?: string;
   harness?: string;
@@ -84,10 +88,10 @@ export type Action = Command<CommandInput, CommandResult>;
 export type Commands<Printed, Result> = CommandCatalog<Command<CommandInput<Printed>, Result>>;
 
 function flags(value: Record<string, Parsed>): value is Values {
-  return ['help', 'version', 'json', 'detect', 'suggest', 'watch', 'acp', 'write', 'all', 'apply', 'explain', 'env-templates', 'detach', 'follow'].every(key =>
+  return ['help', 'version', 'json', 'detect', 'suggest', 'watch', 'acp', 'write', 'all', 'apply', 'explain', 'env-templates', 'detach', 'follow', 'interactive', 'tty', 'shell'].every(key =>
     value[key] === undefined || typeof value[key] === 'boolean') &&
     ['tree', 'prompt', 'harness', 'profile', 'seed', 'app', 'confirm', 'compose', 'config',
-      'plugin-store', 'grant-store', 'run-store', 'docker-socket', 'since', 'heartbeat', 'ttl', 'workload'].every(key => value[key] === undefined || typeof value[key] === 'string') &&
+      'plugin-store', 'grant-store', 'run-store', 'docker-socket', 'since', 'heartbeat', 'ttl', 'workload', 'cwd'].every(key => value[key] === undefined || typeof value[key] === 'string') &&
     ['harness-or-first-available', 'input', 'suggest-file', 'linked-root', 'exec-dir'].every(key => {
       const list = value[key];
       return list === undefined || (Array.isArray(list) && list.every(item => typeof item === 'string'));
@@ -114,7 +118,7 @@ const shared: ParseArgsOptionsConfig = {
   prompt: text,
 };
 const sharedNames = new Set(['json', 'acp', 'harness', 'harness-or-first-available', 'prompt']);
-const acpDisallowedTypes = new Set(['up', 'trust', 'logins', 'watch']);
+const acpDisallowedTypes = new Set(['up', 'trust', 'logins', 'watch', 'exec']);
 
 function validAcpFlags<Printed, Result>(command: Command<CommandInput<Printed>, Result> | null, values: Values, positionals: readonly string[]): boolean {
   const hasAcp = values.acp === true;
@@ -219,7 +223,7 @@ export async function dispatch<Printed, Result extends object | undefined>(regis
     const commandValues = cleanCommandValues(command, values);
     const result = await command.execute({ values: commandValues, positionals, launcher, machine, print, out });
     const exitCode = command.exitCode?.(result) ?? 0;
-    if (result !== undefined) {
+    if (result !== undefined && !command.silent) {
       if (values.acp && values.prompt) {
         const root = commandValues.tree ? await scopedTree(commandValues.tree).catch(() => undefined) : undefined;
         const schemaDescriptor = resolveCommandOutputSchema(command.type, positionals, commandValues);

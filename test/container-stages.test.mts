@@ -14,6 +14,10 @@ import { endpointFor } from '../src/run/stages/listeners.ts';
 import { runJob, waitContainer } from '../src/run/stages/jobs.ts';
 import { followContainers } from '../src/run/stages/output.ts';
 import { start } from '../src/run/stages/start.ts';
+import { authorizeExec } from '../src/run/stages/exec.ts';
+import { outputKey } from '../src/run/output.ts';
+import { enrollTrust, reviewTrust } from '../src/trust/index.ts';
+import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { inertRun } from './fixtures/inert-run.ts';
 
@@ -267,4 +271,24 @@ void test('a stream resumes from its last output, not from its last failure, and
   ctx.run.inspectResource = () => Promise.reject(new Error('unavailable'));
   await following.close();
   assert.equal(open, 0);
+});
+
+void test('a command is allowed only in a running container of a run that is still approved', async (t) => {
+  const { ctx, app, current, live, data } = await fixture(t);
+  const grantStore = await realpath(await mkdtemp(join(tmpdir(), 'sbx-grants-')));
+  t.after(() => rm(grantStore, { recursive: true, force: true }));
+  const authority = { grantStore, launcher: fileURLToPath(new URL('../bin/sbx.ts', import.meta.url)) };
+  const key = outputKey('app');
+  const approved = { ...ctx, authority };
+  await assert.rejects(authorizeExec(approved, key), { code: 'EXEC_APPROVAL' });
+  await enrollTrust(ctx.options, authority, (await reviewTrust(ctx.options, authority)).reviewId);
+  await assert.rejects(authorizeExec(approved, outputKey('other')), { code: 'EXEC_WORKLOAD' });
+  ctx.live.delete('app');
+  await assert.rejects(authorizeExec(approved, key), { code: 'EXEC_UNAVAILABLE' });
+  ctx.live.set('app', { generation: current.generation });
+  await assert.rejects(authorizeExec(approved, key), { code: 'EXEC_UNAVAILABLE' });
+  ctx.live.set('app', current);
+  assert.deepEqual(await authorizeExec(approved, key), { workload: app.id, confinement: 'container', container: live.id });
+  data.missing = true;
+  await assert.rejects(authorizeExec(approved, key), { code: 'EXEC_UNAVAILABLE' });
 });

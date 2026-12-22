@@ -15,6 +15,8 @@ export interface Command<Input, Output> extends Provider {
   validate?(values: Input extends { values: infer Values } ? Values : never, positionals: readonly string[]): boolean;
   execute(input: Input): Output | Promise<Output>;
   exitCode?(result: Output): number;
+  /** The result only sets the exit code. Standard output belongs to what the command ran. */
+  silent?: boolean;
 }
 
 export interface CommandCatalog<C extends Command<never, unknown>> extends Catalog<C> {

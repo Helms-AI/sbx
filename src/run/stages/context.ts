@@ -88,6 +88,7 @@ export function createContext({ plan, executables, plugins, imageGrants, run, pr
     engine, clock, onReady, pollMs,
     endpoints, live, fixtures, listeners, seeds, jobStates, values, passwords, redact, containers,
     cancel, signal, home, tmp, configuration, pins, privateLogs,
+    secretNames: (workload) => workload.environment.filter(({ value }) => carriesSensitive(value, workload)).map(({ key }) => key),
     failedBuilds: new Set(), pendingRestarts: new Set(), logCursors: new Map(),
     // Stages reassign the fields below while the run is live. Read and write them on the context:
     // a copy in a local variable goes stale.

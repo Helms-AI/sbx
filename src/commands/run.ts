@@ -1,6 +1,8 @@
 import type { Result } from '../run/cli.ts';
 import type { Action, CommandInput } from './dispatch.ts';
+import { defaultRunStore } from '../stores.ts';
 import { failures, flag, list, text } from './options.ts';
+import { reporting } from './result.ts';
 
 const scope = '[--run-store <directory>] [--tree <directory>]';
 const store = { 'run-store': text, tree: text };
@@ -86,6 +88,26 @@ const actions: RunAction[] = [
   },
 ];
 export const runCommands: Action[] = actions.map(run);
+
+runCommands.push(reporting({
+  type: 'exec',
+  usage: [`exec <run-id> --workload <id> [--interactive] [--tty] [--shell] [--cwd <path>] ${scope} [-- <command>...]`],
+  options: { ...store, workload: text, interactive: flag, tty: flag, shell: flag, cwd: text },
+  positionals: { min: 1, max: Infinity },
+  validate: ({ workload, shell }, [, ...command]) => workload !== undefined && Boolean(shell) === !command.length,
+  async execute({ values, positionals: [id = '', ...command] }) {
+    const { workload = '', interactive, tty, shell, cwd, tree } = values;
+    const terminal = Boolean(process.stdin.isTTY && process.stdout.isTTY);
+    return (await import('../run/exec.ts')).execInRun({
+      store: values['run-store'] ?? defaultRunStore(), id, workload, cwd,
+      ...(tree !== undefined && { tree }), ...(!shell && { command }),
+      interactive: Boolean(interactive ?? shell), tty: Boolean(tty ?? (shell && terminal)),
+    });
+  },
+  exitCode: ({ exitCode }) => exitCode,
+  silent: true,
+  failure: failures.run,
+}));
 
 runCommands.push({
   type: 'volume',

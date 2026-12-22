@@ -1,3 +1,4 @@
+import type { Readable } from 'node:stream';
 import type { Launch } from '../run/child-protocol.ts';
 import type { ProcessAdapter, ProcessHandle } from '../run/processes.ts';
 import type { WorkloadRequest } from '../run/providers.ts';
@@ -44,6 +45,10 @@ export interface Engine extends Runtime {
   state(id: string, expected: Owned): Promise<State | null>;
   logs(id: string, expected: Owned): Promise<string>;
   /** Only an engine that can stream has it. */
+  attach?(id: string, expected: Owned, request: {
+    argv: string[]; env: string[]; tty: boolean; stdin?: Readable; cwd?: string; size?: { rows: number; columns: number }; signal: AbortSignal;
+  }, write: (stream: 'stdout' | 'stderr', chunk: Buffer) => void): Promise<{ resize(size: { rows: number; columns: number }): Promise<void>; exit: Promise<number>; running(): Promise<boolean> }>;
+  /** Only an engine that can stream has it. */
   follow?(id: string, expected: Owned, options: { signal: AbortSignal; live: boolean; since?: number },
     write: (stream: 'stdout' | 'stderr', chunk: Buffer) => void): Promise<void>;
   exec(id: string, expected: Owned, argv: string[], options?: { timeoutMs?: number; signal?: AbortSignal }): Promise<Output>;
@@ -75,7 +80,7 @@ interface Options<T> { open(): T | Promise<T>; skip?: string | boolean; timeout?
 export interface ContainerOptions extends Options<Engine> {
   workloads?: 'container'; image?: string; command?: string[]; listener?: { command: string[]; port: number };
   engineOptions?: object; unsafeOptions?: object[];
-  /** The engine must have `follow`. */
+  /** The engine must have `follow` and `attach`. */
   streams?: boolean;
 }
 export interface NativeOptions extends Options<Native> { workloads: 'native'; command?: Launch }

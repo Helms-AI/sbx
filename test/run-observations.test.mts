@@ -9,6 +9,7 @@ import { openRunStore } from '../src/run/store.ts';
 import { newIdentity } from '../src/domain/identity.ts';
 import { openRunLog, readRunLog, openEventLog, redactLogStream } from '../src/run/logs.ts';
 import { checkRun, httpAssertion } from '../src/run/checks.ts';
+import { RunError } from '../src/run/errors.ts';
 import { lifetimeLimit } from '../src/run/lifetime.ts';
 import { openControl, callControl, readBody, receive } from '../src/run/control.ts';
 import { startGateway, openLoopback } from '../src/run/gateway.ts';
@@ -88,6 +89,7 @@ void test('check control separates busy, unavailable, approval and response iden
     status: () => { throw Error('unavailable'); },
     drain: () => ({ accepted: true }),
     extend: () => assert.fail('unexpected extension'),
+    exec: () => assert.fail('unexpected command'),
   });
   t.after(close);
   const first = checkRun(selection);
@@ -110,7 +112,9 @@ void test('an extension is signed with its amount, and its refusal keeps its cod
     check: () => ({ checks: [] }),
     status: () => ({ status: {} }),
     drain: () => ({ accepted: true }),
-    extend: (_signal, _replied, seconds) => {
+    exec: () => { throw new RunError('EXEC_APPROVAL', 'approval'); },
+    extend: (_signal, _replied, argument) => {
+      const seconds = Number(argument);
       amounts.push(seconds);
       if (seconds > 60) throw lifetimeLimit();
       return { expiresAt: seconds };
@@ -120,7 +124,9 @@ void test('an extension is signed with its amount, and its refusal keeps its cod
   assert.equal((await callControl(store, run, 'extend/60', 3000)).result['expiresAt'], 60);
   assert.deepEqual((await callControl(store, run, 'extend/61', 3000)), { statusCode: 403, result: { code: 'RUN_LIFETIME_LIMIT' } });
   // The amount belongs to `extend` alone, and `extend` needs one.
-  for (const type of ['extend', 'check/60', 'drain/60']) assert.equal((await callControl(store, run, type, 3000)).statusCode, 400);
+  const digest = 'a'.repeat(32);
+  assert.deepEqual(await callControl(store, run, 'exec/' + digest, 3000), { statusCode: 403, result: { code: 'EXEC_APPROVAL' } });
+  for (const type of ['extend', 'check/60', 'drain/60', 'exec', 'exec/60', 'extend/' + digest]) assert.equal((await callControl(store, run, type, 3000)).statusCode, 400);
   await assert.rejects(callControl(store, run, 'extend/0', 3000), { code: 'CONTROL_IDENTITY' });
   // A proof for one amount does not pass for another.
   const info = json(await readFile(join(run.workPath, 'check-control.json'), 'utf8'));
