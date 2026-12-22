@@ -3096,7 +3096,7 @@ prints as `{"version": 1, "error": {"code", "message", "location"}}` on stderr.
 | `INVALID_FILE`, `PATH_OUTSIDE_TREE` | The shared repo file is a link. |
 | `SETTING_NOT_FOUND` | `config explain` was given a setting that doesn't exist. |
 | `ENGINE_SOCKET` | A socket path that is not absolute. |
-| `ENGINE_SOCKET_REQUIRED` | `doctor`, `providers test` or the machine scan: the bound engine has no location yet. |
+| `ENGINE_SOCKET_REQUIRED` | `doctor`, `providers test`, `image pull` or the machine scan: the bound engine has no location yet. |
 | `NODE_UNSUPPORTED`, `NATIVE_PLATFORM_UNSUPPORTED` | `doctor` prerequisites: Node.js is not 24.x, or the platform is not macOS or Linux. |
 
 Each settings error carries the file, line and column of the field to fix.

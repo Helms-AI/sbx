@@ -365,7 +365,8 @@ export function apiBackend(socketPath: string, dialect: ApiDialect): DockerApi {
       // Without the digest the engine would pull every tag of the repository.
       const query = new URLSearchParams({ fromImage: name, tag: digest, ...(platform !== undefined && { platform }) });
       await followPull({ socketPath, path: `${api}/images/create?${query}`, label }, options, report);
-      const { value } = await apiRequest('GET', `/images/${encodeURIComponent(`${name}@${digest}`)}/json`, undefined, [200, 404]);
+      const { value } = await apiRequest('GET', `/images/${encodeURIComponent(`${name}@${digest}`)}/json`, undefined, [200, 404],
+        10_000, false, true);
       const held = field(value, 'RepoDigests');
       if (!Array.isArray(held) || !held.some((item: unknown) => typeof item === 'string' && item.endsWith('@' + digest))) {
         throw new RunError('IMAGE_UNVERIFIED', `${label} does not hold the image under the approved digest after the pull.`);

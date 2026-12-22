@@ -159,7 +159,7 @@ void test('each command rejects flags, positionals and values outside its own ru
     ['extend', '--ttl', '5'], ['extend', 'a'.repeat(8)], ['extend', 'a'.repeat(8), '--ttl', '-5'], ['ls', '--detach'], ['exec', 'a'.repeat(8), '--', 'ls'], ['exec', 'a'.repeat(8), '--workload', 'x'],
     ['exec', 'a'.repeat(8), '--workload', 'x', '--shell', '--', 'ls'], ['exec', '--workload', 'x', '--shell'],
     ['exec', 'a'.repeat(8), '--workload', 'x', '--acp', '--prompt', 'filter', '--', 'ls'], ['logs', 'a'.repeat(8), '--since', 'x'], ['logs', 'a'.repeat(8), '--workload', 'x'],
-    ['logs', 'a'.repeat(8), '--follow', '--acp', '--prompt', 'filter'], ['watch', 'a'.repeat(8)], ['capabilities', 'x'], ['check', 'a', 'b'], ['logs'], ['logs', '--profile', 'dev', 'a'.repeat(8)],
+    ['logs', 'a'.repeat(8), '--follow', '--acp', '--prompt', 'filter'], ['watch', 'a'.repeat(8)], ['capabilities', 'x'], ['image'], ['image', 'pull'], ['image', 'rm', 'x'], ['image', 'pull', 'x', 'y'], ['image', 'pull', 'x', '--run-store', 'runs'], ['image', 'pull', 'x', '--acp', '--prompt', 'filter'], ['check', 'a', 'b'], ['logs'], ['logs', '--profile', 'dev', 'a'.repeat(8)],
     ['logins', '--docker-socket', 'docker.sock'], ['down', '--apply'], ['down', '--config', 'sandbox.yaml'], ['gc', 'a'.repeat(8)],
     ['gc', '--all'], ['doctor', '--run-store', 'runs'], ['doctor', '--linked-root', 'roots'],
     ['status', 'a', 'b'], ['status', '--all'], ['status', '--apply'], ['status', '--docker-socket', 'docker.sock'],

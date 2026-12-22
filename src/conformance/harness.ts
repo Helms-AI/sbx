@@ -2,6 +2,7 @@ import { DiscoveryError } from '../errors.ts';
 
 type Hook = () => void | Promise<void>;
 export interface Context {
+  diagnostic?(message: string): void;
   after(cleanup: Hook): void;
   skip(reason: string): void;
 }

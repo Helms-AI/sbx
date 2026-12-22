@@ -48,6 +48,13 @@ export function imagePlatforms(plan: PulledPlan, reference: string, engine: stri
 
 const canPull = (engine: object): engine is PullEngine => 'pull' in engine && typeof engine.pull === 'function';
 
+/** The bound runtime, if it is located and can pull. */
+export function pullEngine(engine: object | undefined, type: string): PullEngine {
+  if (!engine) throw new RunError('ENGINE_SOCKET_REQUIRED', 'Select the engine to pull with, such as with --docker-socket.');
+  if (!canPull(engine)) throw new RunError('PROVIDER_CAPABILITY', `The ${type} runtime cannot pull images.`);
+  return engine;
+}
+
 /**
  * Pulls one image that the current approval of this checkout names by digest. The approval is checked in full
  * before the engine is asked anything. Nothing else in sbx pulls with a built-in image source.
@@ -62,18 +69,19 @@ export async function pullImage({ values, reference, launcher, signal, write }: 
   const print = (line: PullLine) => write(JSON.stringify(line));
 
   await withApprovedPlan(options, authority, async ({ plan }) => {
-    const platforms = imagePlatforms(plan, reference, providers.runtime.instance.type);
+    const { type } = providers.runtime.instance;
+    const platforms = imagePlatforms(plan, reference, type);
     if (!platforms.length) {
       deny('TRUST_IMAGE', 'No container of the approved plan uses this exact image reference. --profile selects another profile.');
     }
-    const engine = providers.open('runtime');
-    if (!engine) throw new RunError('ENGINE_SOCKET_REQUIRED', 'Select the engine to pull with, such as with --docker-socket.');
+    let engine = pullEngine(providers.open('runtime'), type);
     try {
-      if (!canPull(engine)) throw new RunError('PROVIDER_CAPABILITY', `The ${providers.runtime.instance.type} runtime cannot pull images.`);
-      await engine.identify();
+      const identity = await engine.identify();
       let pulled = false;
-      for (const platform of platforms) {
-        // The engine cannot say which platforms of a digest it holds, so a named one is always asked for.
+      // The engine cannot say which platforms of a digest it holds, so a named one is always asked for. Its own
+      // platform comes first, while a held image can still only be that one.
+      const wanted = [...platforms.filter((platform) => platform === undefined), ...platforms.filter((platform) => platform !== undefined)];
+      for (const platform of wanted) {
         if (platform === undefined && await holds(engine, reference)) continue;
         let last = -Infinity;
         await engine.pull({ ...target, platform }, { signal }, (progress) => {
@@ -83,11 +91,17 @@ export async function pullImage({ values, reference, launcher, signal, write }: 
         });
         pulled = true;
       }
+      if (pulled) {
+        // A client keeps one connection and never replaces it. The engine may have closed it during a long pull.
+        engine.close();
+        engine = pullEngine(providers.open('runtime'), type);
+        if (await engine.identify() !== identity) throw new RunError('ENGINE_CHANGED', 'The engine changed during the pull.');
+      }
       // The same lookup that `up` makes.
       const { id } = await engine.image(reference);
       print({ version: 1, type: 'result', reference, digest: target.digest, id, pulled });
     } finally {
-      engine.close?.();
+      engine.close();
     }
   });
 }

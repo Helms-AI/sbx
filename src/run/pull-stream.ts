@@ -58,7 +58,7 @@ function progressMeter(report: (progress: PullProgress) => void): (event: unknow
  * Asks the engine to pull and follows its answer to the end. The answer is one JSON object per line. Status 200
  * only says that the pull began: a failure arrives as a line. Leaving the connection makes the engine stop.
  */
-export function followPull({ socketPath, path, label }: Connection, { signal, idleMs = 120_000 }: PullOptions,
+export function followPull({ socketPath, path, label }: Connection, { signal, idleMs = 10 * 60_000 }: PullOptions,
   report: (progress: PullProgress) => void): Promise<void> {
   const unavailable = () => new RunError('ENGINE_UNAVAILABLE', `Could not communicate with the accepted local ${label} socket.`);
   const unexpected = () => new RunError('ENGINE_RESPONSE', `${label} returned an unexpected response.`);

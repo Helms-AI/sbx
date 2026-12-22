@@ -511,6 +511,7 @@ function containerSuite({ describe, it, before, after }: Harness, name: string, 
         const { memoryBytes, networkReceivedBytes, networkSentBytes, processes } = after;
         for (const value of [memoryBytes, networkReceivedBytes, networkSentBytes, processes]) assert.equal(typeof value, 'number', JSON.stringify(after));
         assert.equal(after.memoryLimitBytes, 'none', JSON.stringify(after));
+        t.diagnostic?.('usage ' + JSON.stringify(after));
         const limited = await s.begin(store, { engine },
           ({ run }) => launch(run, engine, { start: true, argv: ['sleep', '60'], engineOptions: { memory: '64m' } }));
         const usage = required(await engine.usage(limited.result.container, expectedFor(limited.record, limited.result.container)));

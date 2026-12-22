@@ -10,10 +10,10 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { dockerBackend } from '../src/run/docker.ts';
 import { RunError } from '../src/run/errors.ts';
-import { imagePlatforms, parseImageReference, pullImage } from '../src/run/image-pull.ts';
+import { imagePlatforms, parseImageReference, pullEngine, pullImage } from '../src/run/image-pull.ts';
 import { selectedProfile } from '../src/run/profile.ts';
 import { enrollTrust, reviewTrust } from '../src/trust/index.ts';
-import { json, textField } from './json.mts';
+import { json, present, textField } from './json.mts';
 
 const launcher = fileURLToPath(new URL('../bin/sbx.ts', import.meta.url));
 const digest = 'sha256:' + 'a'.repeat(64);
@@ -38,7 +38,8 @@ async function engineFixture(t: TestContext) {
   t.after(() => rm(base, { recursive: true, force: true }));
   const socket = join(base, 's');
   const calls: string[] = [];
-  const state: { reply: Reply; held: object | undefined; after: object } = {
+  const state: { engine: string; reply: Reply; held: object | undefined; after: object } = {
+    engine: 'fixture',
     reply: lines(...done), held: undefined, after: { Id: id, Os: 'linux', RepoDigests: ['example.test/kiln/lamp@' + digest] },
   };
   const server = createServer((request, response) => {
@@ -47,7 +48,7 @@ async function engineFixture(t: TestContext) {
     calls.push(`${request.method} ${path}${url.search}`);
     request.resume();
     if (path === '/info') {
-      response.end(JSON.stringify({ ServerVersion: '28.0.0', ID: 'fixture', OSType: 'linux', OperatingSystem: 'Docker Desktop' }));
+      response.end(JSON.stringify({ ServerVersion: '28.0.0', ID: state.engine, OSType: 'linux', OperatingSystem: 'Docker Desktop' }));
     } else if (path === '/images/create') {
       void Promise.resolve(state.reply(response)).then(() => { state.held = state.after; });
     } else if (path.startsWith('/images/') && state.held) response.end(JSON.stringify(state.held));
@@ -57,7 +58,7 @@ async function engineFixture(t: TestContext) {
   await once(server, 'listening');
   t.after(() => { server.closeAllConnections(); server.close(); });
   const pulls = () => calls.filter((call) => call.startsWith('POST'));
-  return { base, socket, calls, pulls, state };
+  return { base, socket, server, calls, pulls, state };
 }
 
 async function fixture(t: TestContext, image = reference, engineOptions?: object) {
@@ -174,6 +175,18 @@ void test('a pull that fails says why and never reports a result', async (t) => 
   assert.ok(!f.written.some((line) => textField(line, 'type') === 'result'));
 });
 
+void test('a long pull succeeds although the engine has closed the idle connection', async (t) => {
+  const f = await fixture(t);
+  f.state.reply = async (response) => {
+    f.server.closeIdleConnections();
+    response.writeHead(200).write(JSON.stringify(done[1]) + '\n');
+    await delay(100);
+    response.end();
+  };
+  await f.pull();
+  assert.equal(textField(present(f.written.at(-1)), 'type'), 'result');
+});
+
 void test('progress counts layers whatever the engine leaves out', async (t) => {
   const f = await engineFixture(t);
   const [first, second, image] = ['1'.repeat(12), '2'.repeat(12), '3'.repeat(64)];
@@ -205,6 +218,29 @@ void test('the profile of the checkout chooses the providers unless one is named
   assert.equal(await selectedProfile({ tree }), 'wide');
   await writeFile(join(tree, 'sandbox.yaml'), JSON.stringify({ apiVersion: 'sandbox/v1alpha2', source: { kind: 'overlay' } }));
   assert.equal(await selectedProfile({ tree }), undefined);
+  await writeFile(join(tree, 'sandbox.yaml'), '{');
+  assert.equal(await selectedProfile({ tree }), undefined);
+});
+
+void test('a runtime that is not located or cannot pull is refused by name', () => {
+  assert.throws(() => pullEngine(undefined, 'docker'), { code: 'ENGINE_SOCKET_REQUIRED' });
+  assert.throws(() => pullEngine({}, 'kubernetes'), { code: 'PROVIDER_CAPABILITY', message: /kubernetes/ });
+});
+
+void test('the engine\'s own platform is settled before a named one, and a changed engine is refused', async (t) => {
+  const f = await fixture(t);
+  await writeFile(join(f.tree, 'sandbox.yaml'), JSON.stringify({
+    apiVersion: 'sandbox/v1alpha1', source: { kind: 'overlay' }, services: {
+      lamp: { run: 'container', workload: { image: reference }, engineOptions: { docker: { platform: 'linux/amd64' } } },
+      moth: { run: 'container', workload: { image: reference } },
+    },
+  }));
+  const authority = { launcher, grantStore: f.grants };
+  await enrollTrust({ tree: f.tree }, authority, (await reviewTrust({ tree: f.tree }, authority)).reviewId);
+  await f.pull();
+  assert.deepEqual(f.pulls().map((call) => call.includes('platform=')), [false, true]);
+  f.state.reply = (response) => { f.state.engine = 'another'; return lines(...done)(response); };
+  await assert.rejects(f.pull(), { code: 'ENGINE_CHANGED' });
 });
 
 void test('an unclear lookup is not taken for a missing image', async (t) => {
