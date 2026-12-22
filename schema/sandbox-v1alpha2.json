@@ -499,6 +499,7 @@
       "type": "object", "additionalProperties": false,
       "properties": {
         "ttlSeconds": { "type": "integer", "minimum": 1 },
+        "maxTtlSeconds": { "type": "integer", "minimum": 1 },
         "expireWhenTreeVanishes": { "type": "boolean" },
         "listeners": {
           "type": "object", "propertyNames": { "$ref": "#/definitions/id" },

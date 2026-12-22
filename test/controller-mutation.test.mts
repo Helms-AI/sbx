@@ -34,6 +34,19 @@ async function fixture(t: TestContext) {
   const controller = (engine?: CreationEngine<object>) => journalController(store, record, engine, () => {}, plan);
   return { controller, record, store };
 }
+void test('an extension is on disk before it counts, and one that cannot be saved changes nothing', async (t) => {
+  const { record, controller, store } = await fixture(t);
+  record.expiresAt = 100;
+  await store.save(record);
+  const { run } = controller();
+  assert.equal(await run.extend((current) => (current.expiresAt ?? 0) + 50), 150);
+  assert.deepEqual([run.expiresAt, record.expiresAt, (await store.read(record.id)).expiresAt], [150, 150, 150]);
+  const { save } = store;
+  store.save = () => Promise.reject(new Error('disk full'));
+  await assert.rejects(run.extend(() => 900), /disk full/);
+  store.save = save;
+  assert.deepEqual([run.expiresAt, (await store.read(record.id)).expiresAt], [150, 150]);
+});
 void test('journal keeps only verified live process identities and drains writes before close', async (t) => {
   const { record, controller, store } = await fixture(t);
   const scope = controller();

@@ -271,6 +271,15 @@ const outputSchemas = Object.freeze({
       schemas: { type: 'object', additionalProperties: { type: 'array', items: { type: 'string' } } },
     },
   },
+  extend: {
+    title: 'sbx extend report',
+    type: 'object',
+    additionalProperties: false,
+    required: ['version', 'id', 'generation', 'expiresAt'],
+    properties: {
+      version: versionField, id: { type: 'string' }, generation: { type: 'string' }, expiresAt: { type: ['number', 'null'] },
+    },
+  },
   genericJson: {
     title: 'sbx versioned JSON response',
     type: 'object',
@@ -310,6 +319,7 @@ export function resolveCommandOutputSchema(commandName: string, positionals: rea
   else if (commandName === 'init') key = values.detect ? 'initDetected' : 'initPlain';
   else if (commandName === 'ls') key = 'ls';
   else if (commandName === 'status') key = 'status';
+  else if (commandName === 'extend') key = 'extend';
   else if (commandName === 'check') key = 'check';
   else if (commandName === 'logs') key = 'logs';
   else if (commandName === 'down') key = 'down';

@@ -62,6 +62,8 @@ export interface Values {
   watch?: boolean;
   since?: string;
   heartbeat?: string;
+  ttl?: string;
+  detach?: boolean;
   acp?: boolean;
   prompt?: string;
   harness?: string;
@@ -80,10 +82,10 @@ export type Action = Command<CommandInput, CommandResult>;
 export type Commands<Printed, Result> = CommandCatalog<Command<CommandInput<Printed>, Result>>;
 
 function flags(value: Record<string, Parsed>): value is Values {
-  return ['help', 'version', 'json', 'detect', 'suggest', 'watch', 'acp', 'write', 'all', 'apply', 'explain', 'env-templates'].every(key =>
+  return ['help', 'version', 'json', 'detect', 'suggest', 'watch', 'acp', 'write', 'all', 'apply', 'explain', 'env-templates', 'detach'].every(key =>
     value[key] === undefined || typeof value[key] === 'boolean') &&
     ['tree', 'prompt', 'harness', 'profile', 'seed', 'app', 'confirm', 'compose', 'config',
-      'plugin-store', 'grant-store', 'run-store', 'docker-socket', 'since', 'heartbeat'].every(key => value[key] === undefined || typeof value[key] === 'string') &&
+      'plugin-store', 'grant-store', 'run-store', 'docker-socket', 'since', 'heartbeat', 'ttl'].every(key => value[key] === undefined || typeof value[key] === 'string') &&
     ['harness-or-first-available', 'input', 'suggest-file', 'linked-root', 'exec-dir'].every(key => {
       const list = value[key];
       return list === undefined || (Array.isArray(list) && list.every(item => typeof item === 'string'));

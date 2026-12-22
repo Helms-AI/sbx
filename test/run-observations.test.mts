@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHmac, randomUUID } from 'node:crypto';
 import test, { type TestContext } from 'node:test';
 import { chmod, link, mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -8,9 +9,11 @@ import { openRunStore } from '../src/run/store.ts';
 import { newIdentity } from '../src/domain/identity.ts';
 import { openRunLog, readRunLog, openEventLog, redactLogStream } from '../src/run/logs.ts';
 import { checkRun, httpAssertion } from '../src/run/checks.ts';
+import { lifetimeLimit } from '../src/run/lifetime.ts';
 import { openControl, callControl, readBody, receive } from '../src/run/control.ts';
 import { startGateway, openLoopback } from '../src/run/gateway.ts';
 import type { HttpCheck } from '../src/checks/contracts.ts';
+import { field, json, textField } from './json.mts';
 
 async function fixture(t: TestContext, managed = true) {
   const base = await realpath(await mkdtemp(join(tmpdir(), 'sbx-observe-')));
@@ -84,6 +87,7 @@ void test('check control separates busy, unavailable, approval and response iden
     },
     status: () => { throw Error('unavailable'); },
     drain: () => ({ accepted: true }),
+    extend: () => assert.fail('unexpected extension'),
   });
   t.after(close);
   const first = checkRun(selection);
@@ -97,6 +101,38 @@ void test('check control separates busy, unavailable, approval and response iden
   for (const code of ['CHECK_APPROVAL', 'CHECK_UNAVAILABLE', 'CHECK_IDENTITY', 'CHECK_IDENTITY']) {
     await assert.rejects(checkRun(selection), { code });
   }
+});
+
+void test('an extension is signed with its amount, and its refusal keeps its code', async t => {
+  const { store, run } = await fixture(t);
+  const amounts: number[] = [];
+  const close = await openControl(run, AbortSignal.timeout(30000), {
+    check: () => ({ checks: [] }),
+    status: () => ({ status: {} }),
+    drain: () => ({ accepted: true }),
+    extend: (_signal, _replied, seconds) => {
+      amounts.push(seconds);
+      if (seconds > 60) throw lifetimeLimit();
+      return { expiresAt: seconds };
+    },
+  });
+  t.after(close);
+  assert.equal((await callControl(store, run, 'extend/60', 3000)).result['expiresAt'], 60);
+  assert.deepEqual((await callControl(store, run, 'extend/61', 3000)), { statusCode: 403, result: { code: 'RUN_LIFETIME_LIMIT' } });
+  // The amount belongs to `extend` alone, and `extend` needs one.
+  for (const type of ['extend', 'check/60', 'drain/60']) assert.equal((await callControl(store, run, type, 3000)).statusCode, 400);
+  await assert.rejects(callControl(store, run, 'extend/0', 3000), { code: 'CONTROL_IDENTITY' });
+  // A proof for one amount does not pass for another.
+  const info = json(await readFile(join(run.workPath, 'check-control.json'), 'utf8'));
+  const key = textField(info, 'key');
+  const port = Number(field(info, 'port'));
+  const nonce = Date.now() + '.' + randomUUID();
+  const proof = createHmac('sha256', Buffer.from(key, 'hex')).update('request\n' + nonce + '\nextend/5').digest('hex');
+  const attempt = (path: string) => receive(request, { host: '127.0.0.1', port, path, method: 'POST',
+    headers: { 'x-sbx-check-nonce': nonce, 'x-sbx-check-proof': proof } }, (res) => res.statusCode);
+  assert.equal(await attempt('/extend/50'), 404);
+  assert.equal(await attempt('/extend/5'), 200);
+  assert.deepEqual(amounts, [60, 61, 5]);
 });
 
 void test('loopback gateway refuses absent targets and checks revalidate after reading the body', async t => {

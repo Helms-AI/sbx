@@ -132,6 +132,10 @@ export async function compilePlan({
     if (!pName || pName === selected.name || !Object.keys(p.inputs ?? {}).length) continue;
     await compileInputs(config, workspace.root, { profileInputs: p.inputs ?? {}, profileName: pName });
   }
+  const { ttlSeconds, maxTtlSeconds, expireWhenTreeVanishes } = config.data.instance ?? {};
+  if (ttlSeconds !== undefined && maxTtlSeconds !== undefined && ttlSeconds > maxTtlSeconds) {
+    fail('INVALID_LIFETIME', 'ttlSeconds is longer than maxTtlSeconds.', config.at('instance', 'ttlSeconds'));
+  }
   const listeners = readListeners(config);
   const identities = Object.keys(config.data.identities ?? {}).sort();
   const values = valueCompiler(plans, inputs, listeners, new Set(identities), { generated: config.version === detectedVersion });
@@ -221,8 +225,7 @@ export async function compilePlan({
       omit: selected.omit,
     },
     workloads: workloads.map(({ locations, ...workload }) => workload), inputs: Object.fromEntries(inputs), instance: {
-      ttlSeconds: config.data.instance?.ttlSeconds,
-      expireWhenTreeVanishes: config.data.instance?.expireWhenTreeVanishes,
+      ttlSeconds, ...(maxTtlSeconds !== undefined && { maxTtlSeconds }), expireWhenTreeVanishes,
       listeners: [...listeners.values()],
     },
     routes, checks, jobs, ...(identities.length && { identities }), ...(warnings.length && { warnings }),
