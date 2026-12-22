@@ -7,9 +7,10 @@ ports, data and lifetime, and a journal that cleanup follows.
 
 sbx can discover, validate, explain, approve, run and reconcile journaled
 instances. Its configuration schemas are still `v1alpha1` and `v1alpha2`, so
-file formats and stored state may change between 0.x releases. The npm package is `@ryanhelms/sbx` and the command is
-`sbx`. The package is not published to an npm registry. It ships as a tarball
-on a GitHub Release. sbx is licensed under [Apache-2.0](#license).
+file formats and stored state may change between 0.x releases. The npm package
+is `@ryanhelms/sbx` and the command is `sbx`. The package is not published to an
+npm registry. It ships as a tarball on a GitHub Release. sbx is licensed under
+[Apache-2.0](#license).
 
 [SPEC.md](SPEC.md) is the normative specification. This file is the user guide
 and the reference.
