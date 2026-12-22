@@ -35,7 +35,7 @@ interface Pending { change: Change; sent?: () => void }
 interface Position { generation: string; offset: number }
 interface Cursor { store: string | null; sequence: number; at: number; runs: Map<string, Position> }
 interface Tracked extends Position {
-  record: RunRecord; stamp: string; view: string; settled: boolean; truncated: boolean;
+  record: RunRecord; stamp: string; view: string; settled: boolean; truncated: boolean; invalid: boolean;
 }
 export interface WatchOptions {
   store: string; tree?: string; all?: boolean; since?: string | undefined; signal?: AbortSignal | undefined;
@@ -224,16 +224,18 @@ export async function watchRuns({ store: path, tree: input, all = false, since, 
       if (known?.settled && known.stamp === stamp) continue;
       const position = known ?? { generation: record.generation, offset: 0, truncated: false };
       let appended: Appended;
+      let invalid = false;
       try {
         if (!known) position.offset = startOf(current, record, first);
         appended = readAppended(current.eventsPath(id), position.offset);
       } catch (error) {
         if (failureCode(error) !== 'RUN_LOG_INVALID') throw error;
-        // The state still counts. The events of this run can no longer be trusted.
+        // The state still counts. The events wait until the file is private again.
+        invalid = true;
         appended = { events: [], offset: position.offset, reset: false };
-        if (!known) changes.push({ change: { type: 'gap', run: id, reason: 'EVENTS_INVALID' } });
+        if (!known?.invalid) changes.push({ change: { type: 'gap', run: id, reason: 'EVENTS_INVALID' } });
       }
-      const next: Tracked = known ?? { record, stamp, view: '', settled: false, truncated: false, generation: record.generation, offset: position.offset };
+      const next: Tracked = known ?? { record, stamp, view: '', settled: false, truncated: false, invalid: false, generation: record.generation, offset: position.offset };
       if (appended.reset) changes.push({ change: { type: 'gap', run: id, reason: 'EVENTS_RESET' }, sent: () => { next.offset = 0; } });
       let { truncated } = position;
       for (const { event, end } of appended.events) {
@@ -248,7 +250,7 @@ export async function watchRuns({ store: path, tree: input, all = false, since, 
       if (!first && view !== known?.view) changes.push({ change: { type: 'run', run } });
       // A finished run settles once a pass brings nothing new. Only a changed journal reopens it.
       const settled = ended(record) && known?.stamp === stamp && !appended.events.length;
-      tracked.set(id, Object.assign(next, { record, stamp, view, settled, truncated }));
+      tracked.set(id, Object.assign(next, { record, stamp, view, settled, truncated, invalid }));
     }
     if (first) {
       for (const id of resume?.runs.keys() ?? []) {

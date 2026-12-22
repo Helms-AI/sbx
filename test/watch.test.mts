@@ -184,3 +184,19 @@ void test('the watch command waits for a first store, sends heartbeats and ends 
   child.stdout.destroy();
   assert.deepEqual(await once(child, 'close'), [0, null]);
 });
+
+void test('watch reports an event file that stops being private while the stream is open, once', async (t) => {
+  const f = await fixture(t);
+  const run = f.record('/one');
+  await f.store.save(run);
+  await f.event(run.id, 'status');
+  const lines = await connect(f, (seen) => events(seen).includes('job'), {
+    async act() {
+      await chmod(f.store.eventsPath(run.id), 0o644);
+      await delay(60);
+      await chmod(f.store.eventsPath(run.id), 0o600);
+      await f.event(run.id, 'job');
+    },
+  });
+  assert.equal(lines.filter((line) => line.type === 'gap' && line.reason === 'EVENTS_INVALID').length, 1);
+});
