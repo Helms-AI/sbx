@@ -64,6 +64,8 @@ export interface Values {
   heartbeat?: string;
   ttl?: string;
   detach?: boolean;
+  follow?: boolean;
+  workload?: string;
   acp?: boolean;
   prompt?: string;
   harness?: string;
@@ -82,10 +84,10 @@ export type Action = Command<CommandInput, CommandResult>;
 export type Commands<Printed, Result> = CommandCatalog<Command<CommandInput<Printed>, Result>>;
 
 function flags(value: Record<string, Parsed>): value is Values {
-  return ['help', 'version', 'json', 'detect', 'suggest', 'watch', 'acp', 'write', 'all', 'apply', 'explain', 'env-templates', 'detach'].every(key =>
+  return ['help', 'version', 'json', 'detect', 'suggest', 'watch', 'acp', 'write', 'all', 'apply', 'explain', 'env-templates', 'detach', 'follow'].every(key =>
     value[key] === undefined || typeof value[key] === 'boolean') &&
     ['tree', 'prompt', 'harness', 'profile', 'seed', 'app', 'confirm', 'compose', 'config',
-      'plugin-store', 'grant-store', 'run-store', 'docker-socket', 'since', 'heartbeat', 'ttl'].every(key => value[key] === undefined || typeof value[key] === 'string') &&
+      'plugin-store', 'grant-store', 'run-store', 'docker-socket', 'since', 'heartbeat', 'ttl', 'workload'].every(key => value[key] === undefined || typeof value[key] === 'string') &&
     ['harness-or-first-available', 'input', 'suggest-file', 'linked-root', 'exec-dir'].every(key => {
       const list = value[key];
       return list === undefined || (Array.isArray(list) && list.every(item => typeof item === 'string'));
@@ -131,6 +133,7 @@ function validAcpFlags<Printed, Result>(command: Command<CommandInput<Printed>, 
     if (acpDisallowedTypes.has(command.type)) return false;
     if (command.type === 'volume' && positionals[0] === 'rm') return false;
     if (command.type === 'status' && values.watch) return false;
+    if (command.type === 'logs' && values.follow) return false;
     if (command.type === 'spi' && positionals[0] === 'context-provider') return false;
     return true;
   }

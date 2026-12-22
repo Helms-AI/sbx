@@ -66,7 +66,13 @@ const actions: RunAction[] = [
   },
   { type: 'check', usage: [`check [<run-id>] ${scope}`], options: store, positionals: runId },
   { type: 'logins', usage: [`logins [<run-id>] ${scope}`], options: store, positionals: runId },
-  { type: 'logs', usage: [`logs <run-id> ${scope}`], options: store, positionals: { min: 1 } },
+  {
+    type: 'logs',
+    usage: [`logs <run-id> ${scope}`, `logs <run-id> --follow [--workload <id>] [--since <cursor>] ${scope}`],
+    options: { ...store, follow: flag, workload: text, since: text },
+    positionals: { min: 1 },
+    validate: ({ follow, workload, since }) => Boolean(follow) || (workload === undefined && since === undefined),
+  },
   {
     type: 'down',
     usage: [`down [<run-id>] ${scope} [--docker-socket <path>]`],

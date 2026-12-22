@@ -46,6 +46,7 @@ const help = `Usage:
   sbx check [<run-id>] [--run-store <directory>] [--tree <directory>]
   sbx logins [<run-id>] [--run-store <directory>] [--tree <directory>]
   sbx logs <run-id> [--run-store <directory>] [--tree <directory>]
+  sbx logs <run-id> --follow [--workload <id>] [--since <cursor>] [--run-store <directory>] [--tree <directory>]
   sbx down [<run-id>] [--run-store <directory>] [--tree <directory>] [--docker-socket <path>]
   sbx gc [--run-store <directory>] [--tree <directory>] [--docker-socket <path>] [--apply]
   sbx volume ls [--run-store <directory>] [--tree <directory>] [--profile <name>]
@@ -152,7 +153,8 @@ void test('each command rejects flags, positionals and values outside its own ru
     ['up', 'a'.repeat(8)], ['up', '--seed', 'five'], ['up', '--seed', '1.5'], ['up', '--seed', '9007199254740992'], ['up', '--apply'],
     ['ls', '--all', '--tree', 'tree'], ['ls', '--compose', 'compose.yaml'], ['ls', '--docker-socket', 'docker.sock'],
     ['ls', '--grant-store', 'grants'], ['check', '--all'], ['watch', '--all', '--tree', 'tree'], ['watch', '--heartbeat', '0'], ['up', '--ttl', '0'], ['up', '--ttl', '1.5'], ['up', '--ttl', '1000000000'],
-    ['extend', '--ttl', '5'], ['extend', 'a'.repeat(8)], ['extend', 'a'.repeat(8), '--ttl', '-5'], ['ls', '--detach'], ['watch', 'a'.repeat(8)], ['capabilities', 'x'], ['check', 'a', 'b'], ['logs'], ['logs', '--profile', 'dev', 'a'.repeat(8)],
+    ['extend', '--ttl', '5'], ['extend', 'a'.repeat(8)], ['extend', 'a'.repeat(8), '--ttl', '-5'], ['ls', '--detach'], ['logs', 'a'.repeat(8), '--since', 'x'], ['logs', 'a'.repeat(8), '--workload', 'x'],
+    ['logs', 'a'.repeat(8), '--follow', '--acp', '--prompt', 'filter'], ['watch', 'a'.repeat(8)], ['capabilities', 'x'], ['check', 'a', 'b'], ['logs'], ['logs', '--profile', 'dev', 'a'.repeat(8)],
     ['logins', '--docker-socket', 'docker.sock'], ['down', '--apply'], ['down', '--config', 'sandbox.yaml'], ['gc', 'a'.repeat(8)],
     ['gc', '--all'], ['doctor', '--run-store', 'runs'], ['doctor', '--linked-root', 'roots'],
     ['status', 'a', 'b'], ['status', '--all'], ['status', '--apply'], ['status', '--docker-socket', 'docker.sock'],

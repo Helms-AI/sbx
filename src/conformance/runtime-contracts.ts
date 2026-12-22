@@ -43,6 +43,9 @@ export interface Engine extends Runtime {
   start(id: string, expected: Owned): Promise<Publication[]>;
   state(id: string, expected: Owned): Promise<State | null>;
   logs(id: string, expected: Owned): Promise<string>;
+  /** Only an engine that can stream has it. */
+  follow?(id: string, expected: Owned, options: { signal: AbortSignal; live: boolean; since?: number },
+    write: (stream: 'stdout' | 'stderr', chunk: Buffer) => void): Promise<void>;
   exec(id: string, expected: Owned, argv: string[], options?: { timeoutMs?: number; signal?: AbortSignal }): Promise<Output>;
   forward(id: string, expected: Owned, ports: { target: number; port: number }): Promise<Launch>;
 }
@@ -72,6 +75,8 @@ interface Options<T> { open(): T | Promise<T>; skip?: string | boolean; timeout?
 export interface ContainerOptions extends Options<Engine> {
   workloads?: 'container'; image?: string; command?: string[]; listener?: { command: string[]; port: number };
   engineOptions?: object; unsafeOptions?: object[];
+  /** The engine must have `follow`. */
+  streams?: boolean;
 }
 export interface NativeOptions extends Options<Native> { workloads: 'native'; command?: Launch }
 export type RuntimeOptions = ContainerOptions | NativeOptions;

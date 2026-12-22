@@ -105,6 +105,8 @@ export interface Exit extends Execution { code: number }
 export interface Attempt { timeoutMs?: number; signal?: AbortSignal }
 export interface State { running: boolean; exitCode: number; health?: string | undefined }
 export type IdentityRead = 'pinned' | 'fresh';
+/** `live` waits for new output. `since` is in seconds. */
+export interface FollowRequest { signal: AbortSignal; live: boolean; since?: number }
 export interface DockerApi {
   type: EngineName;
   close(): void;
@@ -117,6 +119,8 @@ export interface DockerApi {
   find(kind: ResourceKind, labels: Marks): Promise<Observation[]>;
   exec(id: string, expected: Expected, argv: string[], options?: Attempt): Promise<Exit>;
   logs(id: string, expected: Expected): Promise<string>;
+  /** Delivers the exact output of a container as it arrives. Resolves once the container has stopped, and rejects if the stream breaks. */
+  follow(id: string, expected: Expected, options: FollowRequest, write: (stream: 'stdout' | 'stderr', chunk: Buffer) => void): Promise<void>;
   state(id: string, expected: Expected): Promise<State | null>;
   start(id: string, expected: Expected): Promise<Publication[]>;
   remove(kind: ResourceKind, id: string, expected: Expected): Promise<void>;

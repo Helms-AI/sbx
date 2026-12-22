@@ -22,6 +22,7 @@ import { executeChecks } from './stages/checks.ts';
 import { captureContainerLogs, required, createContext, liveStatus, publish } from './stages/context.ts';
 import { startControl } from './stages/lifecycle.ts';
 import { launchListeners } from './stages/listeners.ts';
+import { followContainers } from './stages/output.ts';
 import { awaitReadiness, checkDependencies, health } from './stages/readiness.ts';
 import { start } from './stages/start.ts';
 import { runVersion } from './store.ts';
@@ -103,6 +104,7 @@ async function execute(checked: Checked<Prepared>, options: Options, authority: 
   let stopControl;
   let checkable = false;
   const control = startControl(ctx);
+  const following = followContainers(ctx);
 
   try {
     stopControl = await openControl(run, signal, {
@@ -192,7 +194,7 @@ async function execute(checked: Checked<Prepared>, options: Options, authority: 
     cancel.abort();
     await Promise.all([stopControl?.(), ...[...listeners.values()].map(({ close }) => close())]);
     await control;
-    await captureContainerLogs(ctx, true);
+    await Promise.all([captureContainerLogs(ctx, true), following.close()]);
   }
   if (ctx.controlFailure) throw ctx.controlFailure;
 }

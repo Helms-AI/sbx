@@ -7,7 +7,8 @@ import { realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { enforceCommandPolicy } from '../../spi/contracts.ts';
 import { RunError } from '../errors.ts';
-import { redactLogStream } from '../logs.ts';
+import { redactLogStream, type LogStream } from '../logs.ts';
+import { outputCapture } from './output.ts';
 
 export async function startProcess(ctx: Context, workload: Command, phase: string, args: string[] | undefined,
   settings: Record<string, string> | undefined, optionSignal: AbortSignal): Promise<ProcessHandle> {
@@ -31,9 +32,22 @@ export async function startProcess(ctx: Context, workload: Command, phase: strin
     ...values.environment(workload), HOME: home, TMPDIR: tmp, TMP: tmp, TEMP: tmp,
     SBX_RUN_ID: run.id, ...settings,
   };
-  const capture = phase === 'certificateProvider' || phase === 'check' || privateLogs.has(workload.id) ? () => {} : log.append;
-  return processes.start(run, { executable: path, args: args.slice(1), cwd, env }, capture, optionSignal,
-    capture === log.append && passwords.length ? (append) => redactLogStream(append, passwords) : undefined);
+  const config = { executable: path, args: args.slice(1), cwd, env };
+  if (phase === 'certificateProvider' || phase === 'check' || privateLogs.has(workload.id)) {
+    return processes.start(run, config, () => {}, optionSignal);
+  }
+  return processes.start(run, config, log.append, optionSignal, (append, stream) => {
+    const [plain, records] = [redactLogStream(append, passwords), outputCapture(ctx, workload.id, stream)];
+    const capture: LogStream = (chunk) => {
+      plain(chunk);
+      records(chunk);
+    };
+    capture.flush = () => {
+      plain.flush?.();
+      records.flush?.();
+    };
+    return capture;
+  });
 }
 
 export async function retire(ctx: Context, handle: ProcessHandle | undefined): Promise<void> {

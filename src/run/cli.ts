@@ -9,7 +9,7 @@ import { asEngine, asProcesses } from '../wiring/index.ts';
 
 type PlannedIntent = Awaited<ReturnType<NonNullable<Engine>['plan']>>[number];
 interface RunValues extends Pick<Values, 'tree' | 'config' | 'compose' | 'input' | 'profile' | 'apply' | 'all' | 'watch' |
-  'plugin-store' | 'since' | 'heartbeat' | 'run-store' | 'grant-store' | 'docker-socket' | 'ttl' | 'detach'> { seed?: number }
+  'plugin-store' | 'since' | 'heartbeat' | 'run-store' | 'grant-store' | 'docker-socket' | 'ttl' | 'detach' | 'follow' | 'workload'> { seed?: number }
 interface Selection { store: string; tree?: string; all?: boolean; id?: string }
 type Cleanup = Report | (Resolution & {version: 1});
 type Stopped = Pick<RunRecord, 'id' | 'generation' | 'status'> & {
@@ -26,6 +26,7 @@ import { checkRun } from './checks.ts';
 import { startDetached } from './detach.ts';
 import { RunError } from './errors.ts';
 import { extendRun } from './extend.ts';
+import { followRunLog } from './follow.ts';
 import { readRunLogins } from './logins.ts';
 import { readRunLog } from './logs.ts';
 import { listRuns, runWorkloads } from './runtime.ts';
@@ -85,7 +86,9 @@ export async function runCommand(command: string, values: RunValues, id: string 
   if (command === 'logins') return readRunLogins(options);
   if (command === 'logs') {
     if (!id) throw new DiscoveryError('RUN_NOT_FOUND', 'Expected a run ID.');
-    return readRunLog({ ...options, id });
+    if (!values.follow) return readRunLog({ ...options, id });
+    await untilInterrupted((signal) => followRunLog({ ...options, id, signal, write, workload: values.workload, since: values.since }));
+    return;
   }
   if (command === 'check') return checkRun(options);
   if (command === 'extend') {

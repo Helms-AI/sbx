@@ -84,6 +84,7 @@ runtimeConformance('docker', {
   open: () => engine(runtimeProviders.get('docker').open(process.env['SBX_TEST_DOCKER_SOCKET'] ? { socket: process.env['SBX_TEST_DOCKER_SOCKET'] } : {})),
   image: 'busybox:1.37',
   listener: { command: ['httpd', '-f', '-p', '8093'], port: 8093 },
+  streams: true,
   engineOptions: { memory: '64m', pidsLimit: 64, tmpfs: { '/scratch-tmp': { size: '1m' } }, stopSignal: 'SIGTERM' },
   unsafeOptions: [
     { privileged: true }, { networkMode: 'host' }, { pid: 'host' }, { ipc: 'host' }, { capAdd: ['SYS_ADMIN'] },
@@ -98,6 +99,7 @@ runtimeConformance('podman', {
   open: () => engine(runtimeProviders.get('podman').open({ socket: requiredSetting('SBX_TEST_PODMAN_SOCKET') })),
   image: 'busybox:1.37',
   listener: { command: ['httpd', '-f', '-p', '8093'], port: 8093 },
+  streams: true,
   engineOptions: { memory: '64m', pidsLimit: 64, tmpfs: { '/scratch-tmp': { size: '1m' } }, stopSignal: 'SIGTERM' },
   unsafeOptions: [
     { privileged: true }, { networkMode: 'host' }, { pid: 'host' }, { ipc: 'host' }, { userns: 'keep-id' }, { capAdd: ['SYS_ADMIN'] },

@@ -90,12 +90,20 @@ export function redactLogStream(append: LogStream, passwords: readonly string[])
   if (!passwords.length) return append;
   const tokens = passwords.filter(Boolean).map((password) => Buffer.from(password)).sort((a, b) => b.length - a.length);
   if (!tokens.length) return append;
-  const keep = Math.max(...tokens.map(({ length }) => length)) - 1;
   const marker = Buffer.from('[redacted]');
   let pending = Buffer.alloc(0);
+  const longest = Math.max(...tokens.map(({ length }) => length));
+  // Where the first bytes that could still become a password begin. Everything before them can go at once.
+  function undecided(data: Buffer): number {
+    for (let start = Math.max(0, data.length - longest + 1); start < data.length; start++) {
+      const tail = data.subarray(start);
+      if (tokens.some((token) => token.length > tail.length && token.subarray(0, tail.length).equals(tail))) return start;
+    }
+    return data.length;
+  }
   function write(chunk: Buffer, flush = false) {
     const data = Buffer.concat([pending, chunk]);
-    const limit = Math.max(0, data.length - (flush ? 0 : keep));
+    const limit = flush ? data.length : undecided(data);
     let offset = 0;
     while (offset < limit) {
       let next = limit;
@@ -107,7 +115,7 @@ export function redactLogStream(append: LogStream, passwords: readonly string[])
           size = token.length;
         }
       }
-      append(data.subarray(offset, next));
+      if (next > offset) append(data.subarray(offset, next));
       if (size) append(marker);
       offset = next + size;
     }
