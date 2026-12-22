@@ -1,5 +1,5 @@
 import { request } from 'node:http';
-import { field } from './docker.ts';
+import { field } from './field.ts';
 import { RunError } from './errors.ts';
 
 export interface PullTarget { name: string; digest: string; platform?: string | undefined }

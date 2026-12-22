@@ -7,8 +7,8 @@ import { isAbsolute } from 'node:path';
 import { DiscoveryError } from '../errors.ts';
 import { checkIntent, fullId, objectName as volumeId, planIntent } from './docker-intents.ts';
 import { RunError } from './errors.ts';
+import { field } from './field.ts';
 import { followPull } from './pull-stream.ts';
-
 import type { ApiDialect, DockerApi, Execution, Expected, Marks, Observation, Publication, ResourceKind } from './docker-contracts.ts';
 
 interface ResponseData { status: number; value: unknown }
@@ -16,10 +16,7 @@ type RequestOptions = [data: object | undefined, statuses: number[], timeout?: n
 type Method = 'GET' | 'POST' | 'DELETE';
 type Failure = () => RunError;
 
-// JSON is untrusted. Read only the fields required by this operation.
-export function field(value: unknown, key: string): unknown {
-  return value && typeof value === 'object' && Object.hasOwn(value, key) ? Reflect.get(value, key) : undefined;
-}
+export { field };
 
 function labels(value: unknown): Marks {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
