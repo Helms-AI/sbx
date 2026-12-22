@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
 import { once } from 'node:events';
+import { unlinkSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -21,6 +22,7 @@ const keyPair = () => {
   return { privateKey, pem: pemOf(publicKey), fingerprint: readPublicKey(pemOf(publicKey)).fingerprint };
 };
 type Pair = ReturnType<typeof keyPair>;
+const codeOf = (error: unknown) => (error instanceof Error && 'code' in error ? error.code : undefined);
 let count = 0;
 const nonce = () => `one-time-value-${String(++count).padStart(12, '0')}`;
 
@@ -48,7 +50,7 @@ async function fixture(t: TestContext) {
   }
   const enroll = (text: string, clock?: () => number, path = tree) => enrollSigned({ tree: path }, authority, text, clock);
   const enrolled = () => checkTrust({ tree }, authority).then(() => true, (error: unknown) => {
-    assert.equal(error instanceof Error && 'code' in error && error.code, 'TRUST_NOT_ENROLLED');
+    assert.equal(codeOf(error), 'TRUST_NOT_ENROLLED');
     return false;
   });
   const used = async () => (await readdir(grants)).filter((name) => name.startsWith('used-')).length;
@@ -91,7 +93,20 @@ void test('of two enrollments with one approval, one succeeds', async (t) => {
   const f = await fixture(t);
   const text = envelope(f.app, await f.payload());
   const results = await Promise.allSettled([f.enroll(text), f.enroll(text)]);
-  assert.deepEqual(results.map(({ status }) => status).sort(), ['fulfilled', 'rejected']);
+  assert.equal(results.filter(({ status }) => status === 'fulfilled').length, 1);
+  assert.deepEqual(results.flatMap((result) => (result.status === 'rejected' ? [codeOf(result.reason)] : [])), ['TRUST_APPROVAL_USED']);
+});
+
+void test('an app removed while the plan compiles can no longer approve it', async (t) => {
+  const f = await fixture(t);
+  let calls = 0;
+  const clock = () => {
+    // The second reading follows the compilation.
+    if (++calls === 2) unlinkSync(join(f.grants, `approver-${f.app.fingerprint}.json`));
+    return Date.now();
+  };
+  await assert.rejects(f.enroll(envelope(f.app, await f.payload()), clock), { code: 'TRUST_APPROVER_UNKNOWN' });
+  assert.deepEqual([await f.enrolled(), await f.used()], [false, 0]);
 });
 
 void test('knowing the review ID does not approve anything', async (t) => {
@@ -163,9 +178,10 @@ void test('only a P-256 public key can be registered, once and under a plain nam
   await chmod(path, 0o644);
   await assert.rejects(findApprover(f.store, f.app.fingerprint), { code: 'TRUST_STORE' });
   await chmod(path, 0o600);
-  for (const text of ['{', JSON.stringify({ name: 'Workshop', publicKey: keyPair().pem, addedAt: 'x' })]) {
+  for (const text of ['{', JSON.stringify({ name: 'Workshop', publicKey: 'x', addedAt: 'x' }), JSON.stringify({ name: 'Workshop', publicKey: keyPair().pem, addedAt: 'x' })]) {
     await writeFile(path, text);
-    await assert.rejects(findApprover(f.store, f.app.fingerprint), { code: 'TRUST_STORE' });
+    // Named, so that a person can remove it.
+    await assert.rejects(listApprovers(f.store), { code: 'TRUST_STORE', message: new RegExp(f.app.fingerprint) });
   }
   await removeApprover(f.store, f.app.fingerprint);
   assert.deepEqual(await listApprovers(f.store), []);
@@ -214,6 +230,18 @@ void test('the commands register an app at a terminal only, and enroll with its 
   assert.ok(!mistaken.output.includes(app.fingerprint), 'the right fingerprint is not given away');
   assert.equal((await listApprovers(f.store)).length, 1);
   assert.equal((await terminal(add, 'app shows: ', app.fingerprint)).code, 0);
+
+  const hostile = await terminal(['approver', 'add', 'x\u001b[2J', '--key', keyFile], 'TRUST_APPROVER_KEY', '');
+  assert.ok(!hostile.output.includes('\u001b[2J'), 'a name is checked before it is shown');
+  // Another record that is damaged does not get in the way.
+  const damaged = join(f.grants, `approver-${'e'.repeat(64)}.json`);
+  await writeFile(damaged, '{', { mode: 0o600 });
+  const beside = keyPair();
+  await writeFile(keyFile, beside.pem);
+  assert.equal((await terminal(['approver', 'add', 'Beside', '--key', keyFile], 'app shows: ', beside.fingerprint)).code, 0);
+  assert.equal((await terminal(['approver', 'remove', beside.fingerprint], 'approving plans: ', 'remove')).code, 0);
+  assert.match((await sbx(['approver', 'ls'])).err, /e{64}/);
+  assert.equal((await terminal(['approver', 'remove', 'e'.repeat(64)], 'approving plans: ', 'remove')).code, 0);
 
   const enroll = ['trust', 'enroll', '--tree', f.tree, '--approval'];
   const piped = await sbx([...enroll, '-'], envelope(app, await f.payload()));

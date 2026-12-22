@@ -21,7 +21,7 @@ import {
   deny, digest, executableIdentity, identifyCheckout, outsideCheckouts, ownedDirectory, resolveExecutableDirectory,
   sameIdentity, verifyLocation,
 } from './identity.ts';
-import { useOnce } from './approvers.ts';
+import { findApprover, useOnce } from './approvers.ts';
 import { packageHash } from './package.ts';
 import { readApproval } from './signed.ts';
 import { openGrantStore as openStore, readGrant, removeGrant, saveGrant } from '../store/index.ts';
@@ -199,6 +199,8 @@ export async function enrollSigned(options: PlanRequest, authority: Authority, a
   }
   signed.requireFresh(clock());
   const { name, fingerprint } = signed.approver;
+  // The app may have been removed while the plan compiled.
+  await findApprover(store, fingerprint);
   await useOnce(store, { fingerprint, nonce: signed.nonce, expiresAt: signed.expiresAt }, clock());
   await saveGrant(store, policy, reviewId);
   return { version, tree: tree.root, grantId: reviewId, enrolled: true, approvedBy: { name, fingerprint } };

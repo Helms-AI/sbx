@@ -1,6 +1,7 @@
 import { createHash, createPublicKey, type KeyObject } from 'node:crypto';
 import { lstat, open, readdir, rm, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
+import { commandName } from '../branding.ts';
 import { readText } from '../files.ts';
 import { deny, operatorId, type Identity } from './identity.ts';
 
@@ -19,16 +20,25 @@ const failed = (error: unknown, ...codes: string[]): boolean =>
   error instanceof Error && 'code' in error && typeof error.code === 'string' && codes.includes(error.code);
 const approverPath = (store: Identity, fingerprint: string) => join(store.path, `approver-${fingerprint}.json`);
 
-/** Reads a P-256 public key in PEM form. A private key is refused, although it holds the public one. */
-export function readPublicKey(text: string): { key: KeyObject; fingerprint: string } {
-  let key;
+const fingerprintOf = (key: KeyObject): string => createHash('sha256').update(key.export({ type: 'spki', format: 'der' })).digest('hex');
+
+// A P-256 public key in PEM form. A private key is refused, although it holds the public one.
+function publicKeyOf(text: string): KeyObject | undefined {
   try {
-    if (pem.test(text)) key = createPublicKey(text);
-  } catch { /* Refused below. */ }
-  if (key?.asymmetricKeyType !== 'ec' || key.asymmetricKeyDetails?.namedCurve !== 'prime256v1') {
-    deny('TRUST_APPROVER_KEY', 'Expected a P-256 public key in PEM form (BEGIN PUBLIC KEY).');
+    const key = pem.test(text) ? createPublicKey(text) : undefined;
+    return key?.asymmetricKeyType === 'ec' && key.asymmetricKeyDetails?.namedCurve === 'prime256v1' ? key : undefined;
+  } catch {
+    return undefined;
   }
-  return { key, fingerprint: createHash('sha256').update(key.export({ type: 'spki', format: 'der' })).digest('hex') };
+}
+
+export function readPublicKey(text: string): { key: KeyObject; fingerprint: string } {
+  const key = publicKeyOf(text) ?? deny('TRUST_APPROVER_KEY', 'Expected a P-256 public key in PEM form (BEGIN PUBLIC KEY).');
+  return { key, fingerprint: fingerprintOf(key) };
+}
+
+export function requireName(name: string): void {
+  if (!namePattern.test(name)) deny('TRUST_APPROVER_KEY', 'Name the app with 1 to 64 letters, digits, spaces, dots, dashes or underscores.');
 }
 
 export async function readKeyFile(path: string): Promise<string> {
@@ -60,10 +70,10 @@ async function createOwned(path: string, value: object): Promise<void> {
 function registered(value: unknown, fingerprint: string): Registered {
   if (value && typeof value === 'object' && 'name' in value && 'publicKey' in value && 'addedAt' in value &&
       typeof value.name === 'string' && typeof value.publicKey === 'string' && typeof value.addedAt === 'string') {
-    const read = readPublicKey(value.publicKey);
-    if (read.fingerprint === fingerprint) return { name: value.name, fingerprint, addedAt: value.addedAt, key: read.key };
+    const key = publicKeyOf(value.publicKey);
+    if (key && fingerprintOf(key) === fingerprint) return { name: value.name, fingerprint, addedAt: value.addedAt, key };
   }
-  deny('TRUST_STORE', 'The grant store holds an invalid approver. Remove it and register the app again.');
+  deny('TRUST_STORE', `The grant store holds an invalid record of the app ${fingerprint}. Remove it with \`${commandName} approver remove\`.`);
 }
 
 export async function findApprover(store: Identity, fingerprint: string): Promise<Registered> {
@@ -82,7 +92,7 @@ export async function listApprovers(store: Identity): Promise<Approver[]> {
 }
 
 export async function addApprover(store: Identity, name: string, publicKey: string, now: number): Promise<Approver> {
-  if (!namePattern.test(name)) deny('TRUST_APPROVER_KEY', 'Name the app with 1 to 64 letters, digits, spaces, dots, dashes or underscores.');
+  requireName(name);
   const { fingerprint } = readPublicKey(publicKey);
   const approver = { name, fingerprint, addedAt: new Date(now).toISOString() };
   try {

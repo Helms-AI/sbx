@@ -6,7 +6,7 @@ import { createInterface } from 'node:readline';
 import { defaultGrantStore } from '../stores.ts';
 import { resolveProviders } from '../wiring/index.ts';
 import { openGrantStore } from '../store/index.ts';
-import { addApprover, listApprovers, readKeyFile, readPublicKey, removeApprover, type Approver } from './approvers.ts';
+import { addApprover, listApprovers, readKeyFile, readPublicKey, removeApprover, requireName, type Approver } from './approvers.ts';
 import { checkTrust, enrollSigned, enrollTrust, reviewTrust, revokeTrust } from './index.ts';
 import { deny } from './identity.ts';
 import { approvalLimit } from './signed.ts';
@@ -38,27 +38,28 @@ async function readApprovalText(path: string): Promise<string> {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-export interface ApproverReport { version: 1; approvers: Approver[]; removed?: string }
+export type ApproverReport = { version: 1 } & ({ approvers: Approver[] } | { added: Approver } | { removed: string });
 
 /** Registers, lists and removes the apps whose signature may approve a plan. Changes need a person at a terminal. */
 export async function approverCommand(action: 'add' | 'ls' | 'remove', subject: string,
   { 'grant-store': path = defaultGrantStore(), key }: Pick<Values, 'grant-store' | 'key'>): Promise<ApproverReport> {
   const store = await openGrantStore(path, []);
   if (action === 'add') {
+    requireName(subject);
     const publicKey = await readKeyFile(key ?? '');
     const { fingerprint } = readPublicKey(publicKey);
     // Typed from the app, so that a key file someone swapped is noticed.
     const shown = await operatorInput(`"${subject}" will be able to approve plans without this terminal.\n` +
       'Paste the key fingerprint that the app shows: ');
     if (shown.toLowerCase() !== fingerprint) deny('TRUST_APPROVER_KEY', 'The key file does not hold the key that the app shows.');
-    await addApprover(store, subject, publicKey, Date.now());
+    return { version: 1, added: await addApprover(store, subject, publicKey, Date.now()) };
   }
   if (action === 'remove') {
     if (await operatorInput('Type remove to stop this app from approving plans: ') !== 'remove') {
       deny('TRUST_OPERATOR_REQUIRED', 'Removal requires explicit confirmation.');
     }
     await removeApprover(store, subject);
-    return { version: 1, approvers: await listApprovers(store), removed: subject };
+    return { version: 1, removed: subject };
   }
   return { version: 1, approvers: await listApprovers(store) };
 }
