@@ -15,7 +15,9 @@ export type LogLine = Line & { version: 1; cursor: string };
 
 export interface FollowOptions {
   store: string; tree?: string; id: string; workload?: string | undefined; since?: string | undefined;
-  signal: AbortSignal; write(line: string): void; pollMs?: number;
+  signal: AbortSignal; pollMs?: number;
+  /** Resolves once the reader has room for more. Output is not read ahead of it. */
+  write(line: string): void | Promise<void>;
 }
 
 const cursorLimit = 128 * 1024;
@@ -74,7 +76,7 @@ export async function followRunLog({ store: path, tree: input, id, workload, sin
   let record = await selectRun(store, tree, id);
   const positions = since === undefined ? new Map<string, number>() : decodeCursor(since, record);
   const pause = () => delay(pollMs, undefined, { signal }).catch(() => {});
-  const send = (line: Line) => write(JSON.stringify({ version: runVersion, ...line, cursor: encodeCursor(record, positions) } satisfies LogLine));
+  const send = async (line: Line) => write(JSON.stringify({ version: runVersion, ...line, cursor: encodeCursor(record, positions) } satisfies LogLine));
 
   let reader: OutputReader | null = null;
   for (const limit = Date.now() + grace; !signal.aborted; await pause()) {
@@ -100,14 +102,14 @@ export async function followRunLog({ store: path, tree: input, id, workload, sin
       const dropped = sequence - (positions.get(key) ?? 0) - 1;
       if (dropped > 0) {
         positions.set(key, sequence - 1);
-        send({ type: 'gap', workload: source, sequence: sequence - 1, at, reason: 'OUTPUT_DROPPED', dropped });
+        await send({ type: 'gap', workload: source, sequence: sequence - 1, at, reason: 'OUTPUT_DROPPED', dropped });
       }
       positions.set(key, sequence);
-      send('data' in item ? { type: 'output', workload: source, sequence, at, stream: item.stream, data: item.data }
+      await send('data' in item ? { type: 'output', workload: source, sequence, at, stream: item.stream, data: item.data }
         : { type: 'gap', workload: source, sequence, at, reason: item.reason });
     }
     if (last) {
-      send({ type: 'end', status: (await store.read(id)).status });
+      await send({ type: 'end', status: (await store.read(id)).status });
       return;
     }
     await pause();

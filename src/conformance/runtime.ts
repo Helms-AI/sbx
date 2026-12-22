@@ -468,7 +468,7 @@ function containerSuite({ describe, it, before, after }: Harness, name: string, 
       const engine = await use(t);
       assert.ok(engine.follow, 'the runtime can stream output');
       const store = await s.store();
-      const script = 'printf "a\\377\\n"; printf "warn\\n" >&2; sleep 2; printf last';
+      const script = 'printf "a\\303\\244\\n"; printf "warn\\n" >&2; sleep 2; printf last';
       const { record, result: made } = await s.begin(store, { engine },
         ({ run }) => launch(run, engine, { start: true, argv: ['sh', '-c', script] }));
       const expected = expectedFor(record, made.container);
@@ -482,10 +482,10 @@ function containerSuite({ describe, it, before, after }: Harness, name: string, 
       assert.equal(required(await engine.inspect('container', made.container)).running, true, 'the stream is live');
       // It ends with the container.
       await following;
-      assert.deepEqual([Buffer.concat(seen.stdout).toString('hex'), Buffer.concat(seen.stderr).toString()], ['61ff0a6c617374', 'warn\n']);
+      assert.deepEqual([Buffer.concat(seen.stdout).toString('hex'), Buffer.concat(seen.stderr).toString()], ['61c3a40a6c617374', 'warn\n']);
       const again: Buffer[] = [];
       await engine.follow(made.container, expected, { signal: AbortSignal.timeout(10_000), live: false }, (_stream, chunk) => { again.push(chunk); });
-      assert.equal(Buffer.concat(again).length, 12, 'a stopped container still has its output');
+      assert.equal(Buffer.concat(again).length, 13, 'a stopped container still has its output');
       await assert.rejects(engine.follow(made.container, { ...expected, labels: stale(expected.labels) },
         { signal: AbortSignal.timeout(10_000), live: false }, () => {}), mismatch);
       assert.deepEqual((await s.down(store, record.id, { engine })).issues, []);

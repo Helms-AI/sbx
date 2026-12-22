@@ -12,7 +12,7 @@ import { newIdentity } from '../src/domain/identity.ts';
 import { followRunLog, type FollowOptions } from '../src/run/follow.ts';
 import type { RunRecord } from '../src/run/journal.ts';
 import { redactLogStream } from '../src/run/logs.ts';
-import { openOutput, segmentLimit } from '../src/run/output.ts';
+import { openOutput, outputKey, readOutput, segmentLimit } from '../src/run/output.ts';
 import { readRunStatus } from '../src/run/status.ts';
 import { openRunStore } from '../src/run/store.ts';
 import { enrollTrust, reviewTrust } from '../src/trust/index.ts';
@@ -120,6 +120,43 @@ void test('output past the size limit is dropped with a marker for new, slow and
   for (const name of await readdir(f.directory)) assert.ok((await stat(join(f.directory, name))).size <= 4_096);
 });
 
+void test('output continues with a marker after its files could not be rotated', async (t) => {
+  const f = await fixture(t, 1_024);
+  const fill = (text: string) => { for (let index = 0; index < 20; index++) f.output.write('web', 'stdout', Buffer.from(text)); };
+  fill('before');
+  await chmod(f.directory, 0o500);
+  fill('lost');
+  await chmod(f.directory, 0o700);
+  // The other half of a rotation that stopped in the middle: the old name is gone and the new file does not exist yet.
+  await rm(join(f.directory, outputKey('web') + '.new.jsonl'));
+  assert.ok(readOutput(f.directory, new Map(), 'web')?.has('web'));
+  f.output.write('web', 'stdout', Buffer.from('after'));
+  const lines = await f.follow((seen) => bytes(seen, 'web').toString().endsWith('after'), { workload: 'web' });
+  assert.match(bytes(lines, 'web').toString(), /after$/);
+  assert.ok(lines.some((line) => textField(line, 'type') === 'gap' && textField(line, 'reason') === 'OUTPUT_DROPPED'));
+});
+
+void test('follow waits for a slow reader and then reports what it missed', async (t) => {
+  const f = await fixture(t, 4_096);
+  f.output.write('web', 'stdout', Buffer.from('first'));
+  const reading = Promise.withResolvers<void>();
+  const lines: Data[] = [];
+  const stop = new AbortController();
+  const following = followRunLog({ store: f.path, tree: f.tree, id: f.run.id, pollMs: 5, signal: stop.signal, async write(line) {
+    lines.push(json(line));
+    if (lines.length === 1) await reading.promise;
+  } });
+  while (!lines.length) await delay(5);
+  for (let index = 0; index < 200; index++) f.output.write('web', 'stdout', Buffer.from('line ' + index));
+  await delay(50);
+  assert.equal(lines.length, 1);
+  reading.resolve();
+  f.output.close();
+  await following;
+  assert.equal(textField(present(lines[1]), 'reason'), 'OUTPUT_DROPPED');
+  assert.match(bytes(lines, 'web').toString(), /line 199$/);
+});
+
 void test('a reader that rotates with the writer never repeats or silently skips a record', async (t) => {
   const f = await fixture(t, 8_192);
   let index = 0;
@@ -192,6 +229,17 @@ void test('a live run streams its processes, hides secrets, withholds private wo
   assert.equal((await readRunStatus({ store, tree, id })).live, true);
   assert.ok(Date.now() - asked < 2_000);
   const following = result('logs', id, '--follow', '--workload', 'calm');
+  // A reader that stops reading gets a marker, not everything it missed.
+  const slow = sbx('logs', id, '--follow', '--workload', 'noisy');
+  await once(slow.stdout, 'readable');
+  await delay(1_500);
+  let text = '';
+  for await (const chunk of slow.stdout.setEncoding('utf8') as AsyncIterable<string>) {
+    text += chunk;
+    if (/"type":"output"[^]*"reason":"OUTPUT_DROPPED"/.test(text)) break;
+  }
+  slow.kill();
+  assert.match(text, /"type":"output"[^]*"reason":"OUTPUT_DROPPED"/);
   await delay(1_000);
   await result('down', id);
   const calm = (await following).trim().split('\n').map(json);

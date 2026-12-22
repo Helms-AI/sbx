@@ -1,3 +1,4 @@
+import { once } from 'node:events';
 import type { CommandInput, Values } from '../commands/dispatch.ts';
 import type { Flags, Instance, Opened, Engine } from '../wiring/bindings.ts';
 import type { Recovery, Resolution } from './recovery.ts';
@@ -54,6 +55,12 @@ const detachedArguments = (values: RunValues): string[] => Object.entries(values
   .flatMap(([name, value]) => (value === true ? [`--${name}`] : [value].flat().map((item) => `--${name}=${item}`)));
 
 // A stream ends on Ctrl-C, or once its reader has gone away.
+// Prints a line and waits while the reader of standard output is behind.
+async function writeSlowly(write: CommandInput['out'], line: string, signal: AbortSignal): Promise<void> {
+  write(line);
+  if (process.stdout.writableNeedDrain && !signal.aborted) await once(process.stdout, 'drain', { signal }).catch(() => {});
+}
+
 async function untilInterrupted(stream: (signal: AbortSignal) => Promise<void>): Promise<void> {
   const stop = new AbortController();
   const cancel = () => stop.abort();
@@ -87,7 +94,9 @@ export async function runCommand(command: string, values: RunValues, id: string 
   if (command === 'logs') {
     if (!id) throw new DiscoveryError('RUN_NOT_FOUND', 'Expected a run ID.');
     if (!values.follow) return readRunLog({ ...options, id });
-    await untilInterrupted((signal) => followRunLog({ ...options, id, signal, write, workload: values.workload, since: values.since }));
+    await untilInterrupted((signal) => followRunLog({
+      ...options, id, signal, write: (line) => writeSlowly(write, line, signal), workload: values.workload, since: values.since,
+    }));
     return;
   }
   if (command === 'check') return checkRun(options);

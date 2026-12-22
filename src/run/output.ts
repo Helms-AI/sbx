@@ -58,7 +58,12 @@ export function openOutput(directory: string, workloads: Iterable<string>, clock
   function rotate(track: Track): void {
     if (track.fd !== undefined) closeSync(track.fd);
     track.fd = undefined;
-    renameSync(track.base + current, track.base + older);
+    try {
+      renameSync(track.base + current, track.base + older);
+    } catch (error) {
+      // An earlier rotation got no further than the rename.
+      if (code(error) !== 'ENOENT') throw error;
+    }
     track.fd = create(track.base + current);
     track.size = 0;
     track.torn = false;
@@ -192,7 +197,7 @@ export function readOutput(directory: string, positions: ReadonlyMap<string, num
   }
 
   return {
-    has: (workload) => exists(join(directory, outputKey(workload) + current)),
+    has: (workload) => [current, older].some((suffix) => exists(join(directory, outputKey(workload) + suffix))),
     closed: () => exists(join(directory, closedFile)),
     poll() {
       const keys = only === undefined

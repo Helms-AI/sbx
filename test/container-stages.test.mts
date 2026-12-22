@@ -200,7 +200,9 @@ void test('followed output survives a broken stream, hides secrets and collects 
   const asked = Date.now();
   await following.close();
   assert.ok(Date.now() - asked < 900);
-  assert.deepEqual(seen, ['app stdout my ', 'app stderr oops', 'app stdout [redacted]', 'app stdout  ok', 'app OUTPUT_INTERRUPTED', 'app stdout back']);
+  assert.deepEqual(seen, ['app stdout my ', 'app stderr oops', 'app stdout [redacted]', 'app stdout  ok', 'app OUTPUT_INTERRUPTED', 'app stdout back',
+    // It still runs, so what it writes while it stops is not recorded.
+    'app OUTPUT_INTERRUPTED']);
   assert.deepEqual(requests, [{ live: true }, { live: true, since: 5 }]);
 
   // A container that failed at once is read when the run closes, even if no stream was opened in time.
@@ -239,4 +241,30 @@ void test('output written between a broken stream and the exit of its container 
     // A stream that ended with its container is complete, so it is not read again.
     assert.equal(calls, 2);
   }
+});
+void test('a stream resumes from its last output, not from its last failure, and always closes', async (t) => {
+  const { ctx } = await fixture(t);
+  let now = 5_000;
+  ctx.clock = () => now;
+  ctx.output = { write() {}, note() {}, close() {} };
+  const requests: (number | undefined)[] = [];
+  let open = 0;
+  assert.ok(ctx.engine);
+  ctx.engine = { ...ctx.engine, async follow(_id, _expected, { signal, since }, write) {
+    requests.push(since);
+    if (requests.length === 1) write('stdout', Buffer.from('start'));
+    if (requests.length < 3) {
+      now += 60_000;
+      throw new Error('the engine went away');
+    }
+    open++;
+    await delay(20_000, undefined, { signal }).finally(() => { open--; });
+  } };
+  const following = followContainers(ctx);
+  for (const limit = Date.now() + 5_000; Date.now() < limit && !open;) await delay(10);
+  assert.deepEqual(requests, [undefined, 5, 5]);
+  // The engine stops answering just as the run closes.
+  ctx.run.inspectResource = () => Promise.reject(new Error('unavailable'));
+  await following.close();
+  assert.equal(open, 0);
 });

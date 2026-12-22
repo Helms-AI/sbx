@@ -6,10 +6,10 @@ import { redactLogStream, type LogStream } from '../logs.ts';
 interface Source {
   active?: Promise<void>;
   stop?: AbortController;
-  received: boolean;
-  /** The last stream failed, so the engine may hold output that was never delivered. */
+  /** When the last output arrived. */
+  receivedAt?: number;
+  /** The last stream did not end by itself, so the engine may hold output that was never delivered. */
   broken: boolean;
-  endedAt?: number;
   noted: boolean;
   retryAt: number;
   waitMs: number;
@@ -18,7 +18,7 @@ interface Source {
 const tickMs = 250;
 const maxWaitMs = 4_000;
 const lastWords = 1_000;
-const newSource = (): Source => ({ received: false, broken: false, noted: false, retryAt: 0, waitMs: tickMs });
+const newSource = (): Source => ({ broken: false, noted: false, retryAt: 0, waitMs: tickMs });
 
 /** Keeps the output of one workload stream without the run's secrets. Flush it when the stream ends. */
 export function outputCapture(ctx: Pick<Context, 'output' | 'passwords'>, workload: string, stream: OutputStream): LogStream {
@@ -39,37 +39,35 @@ export function followContainers(ctx: Context): { close(): Promise<void> } {
   const containers = () => run.resources().filter(({ kind, logical }) => kind === 'container' && !privateLogs.has(logical));
   const owned = (id: string) => run.inspectResource('container', id, (expected, { running }) => ({ expected, running: running === true }));
 
+  // Marks the place where output may be missing, or repeated after a stream resumes.
+  function interrupted(workload: string, source: Source): void {
+    if (!source.noted) output?.note(workload, 'OUTPUT_INTERRUPTED');
+    source.noted = true;
+  }
+
   async function read(id: string, workload: string, source: Source, live: boolean): Promise<void> {
-    const found = await owned(id);
-    if (!found || (source.received && !source.broken && !found.running)) return;
     const abort = new AbortController();
     source.stop = abort;
+    const found = await owned(id);
+    const since = source.receivedAt;
+    if (abort.signal.aborted || !found || (since !== undefined && !source.broken && !found.running)) return;
     const captures = { stdout: outputCapture(ctx, workload, 'stdout'), stderr: outputCapture(ctx, workload, 'stderr') };
-    if (source.endedAt !== undefined && source.received && !source.noted) {
-      // The container ran on or started again after its stream ended. Some output may be missing or repeated here.
-      output?.note(workload, 'OUTPUT_INTERRUPTED');
-      source.noted = true;
-    }
-    try {
-      await follow(id, found.expected, {
-        signal: live ? abort.signal : AbortSignal.any([abort.signal, AbortSignal.timeout(lastWords)]), live,
-        ...(source.received && source.endedAt !== undefined && { since: Math.floor(source.endedAt / 1_000) }),
-      }, (stream, chunk) => {
-        source.received = true;
-        source.noted = false;
-        source.waitMs = tickMs;
-        captures[stream](chunk);
-      });
-      source.broken = false;
-    } catch (error) {
-      // A stream that was stopped on purpose is not broken.
-      source.broken = !abort.signal.aborted;
-      throw error;
-    } finally {
-      captures.stdout.flush?.();
-      captures.stderr.flush?.();
-      source.endedAt = clock();
-    }
+    // The stream broke, or the container started again after it ended.
+    if (since !== undefined) interrupted(workload, source);
+    source.broken = true;
+    await follow(id, found.expected, {
+      signal: live ? abort.signal : AbortSignal.any([abort.signal, AbortSignal.timeout(lastWords)]), live,
+      ...(since !== undefined && { since: Math.floor(since / 1_000) }),
+    }, (stream, chunk) => {
+      source.receivedAt = clock();
+      source.noted = false;
+      source.waitMs = tickMs;
+      captures[stream](chunk);
+    });
+    // Only a complete stream is flushed. The held end of a broken one could be the start of a secret.
+    source.broken = false;
+    captures.stdout.flush?.();
+    captures.stderr.flush?.();
   }
 
   const loop = (async () => {
@@ -95,17 +93,15 @@ export function followContainers(ctx: Context): { close(): Promise<void> } {
       await loop;
       await Promise.all(containers().map(async ({ id, logical }) => {
         const source = sources.get(id) ?? newSource();
-        try {
-          if (source.active) {
-            // A container that has exited still delivers its last words. One that runs would never end.
-            if (!(await owned(id))?.running) await Promise.race([source.active, delay(lastWords, undefined, { ref: false })]);
-            source.stop?.abort();
-            await source.active;
-          }
-          if (!source.received || source.broken) await read(id, logical, source, false);
-        } catch {
-          // The container is gone or its engine is unavailable.
-        }
+        // An engine that does not answer may still run the container.
+        const running = await owned(id).then((found) => found?.running === true, () => true);
+        // A container that has exited still delivers its last words. One that runs would never end.
+        if (source.active && !running) await Promise.race([source.active, delay(lastWords, undefined, { ref: false })]);
+        source.stop?.abort();
+        await source.active;
+        if (source.receivedAt === undefined || (source.broken && !running)) await read(id, logical, source, false).catch(() => {});
+        // The engine stops a running container after this, and its output until then is not recorded.
+        if (running || source.broken) interrupted(logical, source);
       }));
     },
   };

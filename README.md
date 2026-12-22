@@ -1369,7 +1369,7 @@ and exits 0.
 
 | `type` | Meaning |
 | --- | --- |
-| `output` | Output of one `workload`, a service or a job. `stream` is `stdout`, `stderr` or `combined`. `data` holds the exact bytes in Base64, because output need not be text and a chunk can end inside a character. |
+| `output` | Output of one `workload`, a service or a job. `stream` is `stdout`, `stderr` or `combined`. `data` holds the bytes in Base64, because output need not be text and a chunk can end inside a character. They are exact for native processes. For containers they are what the engine stored, and Docker replaces bytes that are not valid UTF-8. |
 | `gap` | Output is missing here. `reason` says why. |
 | `end` | The run ended. `status` is its final state. |
 
@@ -1381,13 +1381,19 @@ handled to `--since`.
 | `reason` | Meaning |
 | --- | --- |
 | `OUTPUT_DROPPED` | `dropped` records are gone. sbx keeps between 1 and 2 MiB of the newest records for each workload, and older ones make room. |
-| `OUTPUT_INTERRUPTED` | The engine's stream broke, or the container started again. Output may be missing or repeated at this point. |
+| `OUTPUT_INTERRUPTED` | The engine's stream broke, the container started again, or sbx stopped the container. Output may be missing or repeated at this point. What a container writes while sbx stops it is not recorded. |
 | `OUTPUT_WITHHELD` | The workload receives a secret, so sbx records none of its output. |
 
 Test passwords, generated values and secrets are replaced with `[redacted]`, even
 when one is split between two chunks. Docker and Podman stream as output arrives.
 Kubernetes and plug-in engines are read every two seconds once the run is ready,
 at most 60 lines at a time, with both streams as `combined`.
+
+A reader that falls behind doesn't slow the run. It gets an `OUTPUT_DROPPED` line
+for what it missed.
+
+The kept output stays in the run store after the run ends, in a private directory
+beside the run log. `down` and `gc` don't delete it.
 
 `sbx logs` without `--follow` is unchanged: one JSON document with the first 128
 KiB of the whole run.
