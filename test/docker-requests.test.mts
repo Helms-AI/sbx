@@ -384,7 +384,7 @@ async function responseFixture(t: TestContext) {
   return { api, calls, deletes, respond, id, expected, execId, stream, disappear, connections: () => connections };
 }
 
-async function followFixture(t: TestContext) {
+async function followFixture(t: TestContext, status = 200) {
   const base = await realpath(await mkdtemp(join(tmpdir(), 'sbx-follow-')));
   t.after(() => rm(base, { recursive: true, force: true }));
   const socket = join(base, 's');
@@ -396,7 +396,7 @@ async function followFixture(t: TestContext) {
   const server = createServer((request, response) => {
     if (request.url?.includes('/logs?')) {
       stream.url = request.url;
-      response.writeHead(200);
+      response.writeHead(status);
       response.flushHeaders();
       opened.resolve(response);
     } else response.end(JSON.stringify([{ Id: id, Labels: expected.labels, State: 'running' }]));
@@ -497,6 +497,18 @@ void test('a followed stream ends with its container and refuses a broken frame'
     void stream.opened.then((response) => response.end(body));
     await (code ? assert.rejects(following, { code }) : following);
   }
+});
+
+void test('following reports a refusal and a lost engine, and has nothing to say about a container that is gone', async t => {
+  const refused = await followFixture(t, 409);
+  const options = { signal: AbortSignal.timeout(5_000), live: false };
+  await assert.rejects(refused.api.follow(refused.id, refused.expected, options, () => {}), { code: 'ENGINE_OPERATION' });
+  const lost = await followFixture(t);
+  const following = lost.api.follow(lost.id, lost.expected, options, () => {});
+  void lost.stream.opened.then((response) => response.destroy());
+  await assert.rejects(following, { code: 'ENGINE_UNAVAILABLE' });
+  const gone = hex('gone');
+  await lost.api.follow(gone, { ...lost.expected, id: gone }, options, () => assert.fail('unexpected output'));
 });
 
 void test('Docker validates local image metadata, filters labels and classifies failed responses', async t => {

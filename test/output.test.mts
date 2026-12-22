@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { chmod, mkdir, mkdtemp, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, mkdir, mkdtemp, readdir, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -187,11 +187,45 @@ void test('follow refuses a foreign cursor, an unknown workload, a missing log a
   await f.store.save(other);
   await assert.rejects(f.follow(() => true, { id: other.id, since: textField(present(line), 'cursor') }), { code: 'LOG_CURSOR' });
   await assert.rejects(f.follow(() => true, { since: 'bm90IGpzb24' }), { code: 'LOG_CURSOR' });
+  const [id, generation, key] = [f.run.id, f.run.generation, outputKey('web')];
+  for (const value of [null, [1, id, generation], [2, id, generation, []], [1, id, 'other', []], [1, id, generation, {}], [1, id, generation, [7]],
+    [1, id, generation, [[key]]], [1, id, generation, [['web', 1]]], [1, id, generation, [[key, 0]]], [1, id, generation, [[key, '1']]]]) {
+    const since = Buffer.from(JSON.stringify(value)).toString('base64url');
+    await assert.rejects(f.follow(() => true, { since }), { code: 'LOG_CURSOR' });
+  }
+  await assert.rejects(f.follow(() => true, { since: 'a'.repeat(200_000) }), { code: 'LOG_CURSOR' });
   await assert.rejects(f.follow(() => true, { id: other.id }), { code: 'RUN_LOG_UNAVAILABLE' });
   await assert.rejects(f.follow(() => true, { tree: join(f.base, 'elsewhere') }), { code: 'RUN_TREE_MISMATCH' });
   const [name] = (await readdir(f.directory)).filter((file) => file.endsWith('.jsonl'));
   await chmod(join(f.directory, present(name)), 0o644);
   await assert.rejects(f.follow(() => false), { code: 'RUN_LOG_INVALID' });
+});
+
+void test('damaged records are skipped with a marker, and records others can reach are refused', async (t) => {
+  const f = await fixture(t);
+  f.output.write('web', 'stdout', Buffer.from('one'));
+  const file = join(f.directory, outputKey('web') + '.new.jsonl');
+  const position = { workload: 'web', sequence: 2, at: new Date().toISOString() };
+  const damaged = ['{"cut', 'null', '7', JSON.stringify(position), JSON.stringify({ ...position, data: 7, stream: 'stdout' }),
+    JSON.stringify({ ...position, reason: 7 }), JSON.stringify({ ...position, sequence: 'x', reason: 'x' }), JSON.stringify({ ...position, at: 7, data: '', stream: '' })];
+  await appendFile(file, damaged.join('\n') + '\n');
+  await appendFile(file, JSON.stringify({ ...position, sequence: 4, stream: 'stdout', data: Buffer.from('four').toString('base64') }) + '\n');
+  f.output.close();
+  // A writer that is closed, or does not know the workload, keeps nothing.
+  f.output.write('web', 'stdout', Buffer.from('late'));
+  f.output.close();
+  const lines = await f.follow(() => false);
+  assert.deepEqual(kinds(lines), ['output', 'gap', 'output', 'end']);
+  assert.equal(numberField(present(lines[1]), 'dropped'), 2);
+  assert.equal(bytes(lines, 'web').toString(), 'onefour');
+
+  await rm(file);
+  await symlink(join(f.base, 'elsewhere'), file);
+  await assert.rejects(f.follow(() => false), { code: 'RUN_LOG_INVALID' });
+  await chmod(f.directory, 0o755);
+  await assert.rejects(f.follow(() => false), { code: 'RUN_LOG_INVALID' });
+  // A reader that has already left gets nothing and no error.
+  await followRunLog({ store: f.path, tree: f.tree, id: f.run.id, signal: AbortSignal.abort(), write: () => assert.fail('unexpected line') });
 });
 
 void test('a live run streams its processes, hides secrets, withholds private workloads and stays responsive', async (t) => {
