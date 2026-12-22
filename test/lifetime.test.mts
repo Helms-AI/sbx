@@ -72,6 +72,7 @@ void test('a requested lifetime stays inside the approved maximum', () => {
   assert.equal(extendedExpiry(run, instance, 5, 10_000), 60_000);
   assert.throws(() => extendedExpiry(run, instance, 61, 40_000), { code: 'RUN_LIFETIME_LIMIT' });
   assert.equal(extendedExpiry({ createdAt: 0, expiresAt: null }, none, 5, 10_000), null);
+  assert.throws(() => extendedExpiry(run, instance, 5, 60_000), { code: 'RUN_EXPIRED' });
 });
 
 void test('the approved maximum is part of the plan and the grant', async (t) => {
