@@ -5,7 +5,10 @@ import { promisify } from 'node:util';
 /** A value the source could not measure is `unavailable`. It is never reported as zero. */
 export type Measure = number | 'unavailable';
 export interface Usage {
-  /** CPU time used since the workload started. It never falls. */
+  /**
+   * CPU time used since the workload started. It never falls. For a native service it leaves out processes that
+   * ended before a sample saw them.
+   */
   readonly cpuSeconds: Measure;
   readonly memoryBytes: Measure;
   /** `none` when nothing limits the workload below the memory of the machine. */
@@ -14,7 +17,8 @@ export interface Usage {
   readonly networkSentBytes: Measure;
   readonly processes: Measure;
 }
-export interface WorkloadUsage extends Usage { readonly generation: string | null }
+/** `sampledAt` is null when the workload was not measured. */
+export interface WorkloadUsage extends Usage { readonly generation: string | null; readonly sampledAt: number | null }
 
 const missing = 'unavailable';
 export const unmeasured: Usage = Object.freeze({
@@ -28,6 +32,7 @@ const at = (value: unknown, ...keys: string[]): unknown => keys.reduce<unknown>(
   (node && typeof node === 'object' && Object.hasOwn(node, key) ? Reflect.get(node, key) : undefined), value);
 const amount = (value: unknown): Measure => (isAmount(value) ? value : missing);
 
+const latest = 8.64e15; // The last moment a Date can hold.
 /** Reads one workload of a supervisor's reply. Anything unexpected counts as not measured. */
 export function readUsage(value: unknown): WorkloadUsage {
   const measure = (key: keyof Usage): Measure => {
@@ -35,8 +40,10 @@ export function readUsage(value: unknown): WorkloadUsage {
     return isMeasure(found) ? found : missing;
   };
   const generation = at(value, 'generation');
+  const sampledAt = at(value, 'sampledAt');
   return {
     generation: typeof generation === 'string' ? generation : null,
+    sampledAt: isAmount(sampledAt) && sampledAt <= latest ? sampledAt : null,
     cpuSeconds: measure('cpuSeconds'), memoryBytes: measure('memoryBytes'),
     memoryLimitBytes: at(value, 'memoryLimitBytes') === 'none' ? 'none' : measure('memoryLimitBytes'),
     networkReceivedBytes: measure('networkReceivedBytes'), networkSentBytes: measure('networkSentBytes'),
@@ -109,7 +116,7 @@ async function listProc(groups: ReadonlySet<number>): Promise<HostProcess[]> {
 }
 const run = promisify(execFile);
 async function listPs(groups: ReadonlySet<number>): Promise<HostProcess[]> {
-  const { stdout } = await run('/bin/ps', ['-axo', 'pid=,pgid=,rss=,time='], { env: { LC_ALL: 'C' }, timeout: 5_000, maxBuffer: 16 * 1024 * 1024 });
+  const { stdout } = await run('/bin/ps', ['-axo', 'pid=,pgid=,rss=,time='], { env: { LC_ALL: 'C' }, timeout: 3_000, maxBuffer: 16 * 1024 * 1024 });
   return parsePs(stdout, groups);
 }
 const listProcesses: ListProcesses = (groups) => (process.platform === 'linux' ? listProc(groups) : listPs(groups));

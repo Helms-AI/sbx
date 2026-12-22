@@ -66,13 +66,13 @@ async function fixture(t: TestContext, services: object, ...flags: string[]) {
     let out = '';
     child.stdout.on('data', (chunk: Buffer) => {
       out += chunk.toString();
-      if (out.split('\n').slice(0, -1).some((line) => textField(json(line), 'type') === 'usage' && field(json(line), 'sampledAt') !== null)) child.kill('SIGTERM');
+      if (out.split('\n').slice(0, -1).some((line) => textField(json(line), 'type') === 'usage' && field(json(line), 'answered') === true)) child.kill('SIGTERM');
     });
     const timer = setTimeout(() => child.kill('SIGKILL'), 20_000);
     await done;
     clearTimeout(timer);
     const lines = out.trim().split('\n').map(json);
-    return objectField(present(lines.find((line) => textField(line, 'type') === 'usage' && field(line, 'sampledAt') !== null)), 'workloads', workload);
+    return objectField(present(lines.find((line) => textField(line, 'type') === 'usage' && field(line, 'answered') === true)), 'workloads', workload);
   }
   const status = async () => textField(json((await sbx(['status', id])).out), 'run', 'status');
   return { base, tree, id, authority, review, sbx, exec, start, terminal, status, usage };

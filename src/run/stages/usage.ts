@@ -3,7 +3,7 @@ import type { ProcessHandle } from '../processes.ts';
 import type { Expected } from '../runtime-contracts.ts';
 import { groupMeter, unmeasured, type Usage, type WorkloadUsage } from '../usage.ts';
 
-export interface UsageReport { sampledAt: number; workloads: Record<string, WorkloadUsage> }
+export interface UsageReport { workloads: Record<string, WorkloadUsage> }
 
 interface Live { generation: string; id?: string; child?: Pick<ProcessHandle, 'closed' | 'result' | 'guard'> }
 /** The part of a run that measuring needs. */
@@ -19,12 +19,22 @@ const groupOf = ({ child }: Live): number | undefined => (child && !child.closed
 
 /**
  * Measures the live workloads of a run each time a client asks. Nothing is measured otherwise. Clients that ask
- * at the same time share one answer, and a workload that cannot be measured never fails the others or the run.
+ * at the same time share one answer. A workload that fails or takes too long is reported as not measured, and never
+ * holds up the others or the run. It is not asked again until its earlier request has settled.
  */
-export function usageReader(ctx: Measured, meter = groupMeter()): () => Promise<UsageReport> {
+export function usageReader(ctx: Measured, meter = groupMeter(), withinMs = 3_000): () => Promise<UsageReport> {
   const { live, engine, run, clock } = ctx;
+  const pending = new Set<string>();
   let active: Promise<UsageReport> | undefined;
 
+  async function bounded<T>(key: string, measure: () => Promise<T | null>): Promise<T | null> {
+    if (pending.has(key)) return null;
+    pending.add(key);
+    const measured = measure().catch(() => null).finally(() => pending.delete(key));
+    const late = Promise.withResolvers<null>();
+    const timer = setTimeout(() => late.resolve(null), withinMs);
+    return Promise.race([measured, late.promise]).finally(() => clearTimeout(timer));
+  }
   async function container(id: string): Promise<Usage | null> {
     if (!engine?.usage) return null;
     const expected = await run.inspectResource('container', id, (owned, { running }) => (running ? owned : null));
@@ -33,14 +43,14 @@ export function usageReader(ctx: Measured, meter = groupMeter()): () => Promise<
   async function read(): Promise<UsageReport> {
     const current = [...live];
     const groups = new Set(current.flatMap(([, item]) => groupOf(item) ?? []));
-    const native = meter(groups).catch(() => new Map<number, Usage>());
+    const native = bounded('processes', () => meter(groups));
     const workloads = await Promise.all(current.map(async ([id, item]): Promise<[string, WorkloadUsage]> => {
-      const group = groupOf(item);
-      const usage = item.id !== undefined ? await container(item.id).catch(() => null)
-        : group === undefined ? null : (await native).get(group);
-      return [id, { generation: item.generation, ...(usage ?? unmeasured) }];
+      const { generation, id: containerId } = item;
+      const usage = containerId === undefined ? (await native)?.get(groupOf(item) ?? 0)
+        : await bounded(containerId, () => container(containerId));
+      return [id, { generation, sampledAt: usage ? clock() : null, ...(usage ?? unmeasured) }];
     }));
-    return { sampledAt: clock(), workloads: Object.fromEntries(workloads) };
+    return { workloads: Object.fromEntries(workloads) };
   }
   return () => active ??= read().finally(() => { active = undefined; });
 }

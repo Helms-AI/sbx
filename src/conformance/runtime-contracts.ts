@@ -85,6 +85,7 @@ export interface ContainerOptions extends Options<Engine> {
   engineOptions?: object; unsafeOptions?: object[];
   /** The engine must have `follow` and `attach`. */
   streams?: boolean;
+  measures?: boolean;
 }
 export interface NativeOptions extends Options<Native> { workloads: 'native'; command?: Launch }
 export type RuntimeOptions = ContainerOptions | NativeOptions;

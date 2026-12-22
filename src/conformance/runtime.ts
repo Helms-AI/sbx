@@ -156,6 +156,7 @@ function replacing<T extends object>(runtime: T, overrides: Partial<T>) {
  * @param {object} [options.engineOptions] Engine options this provider accepts for a workload. With them the
  *   suite also starts a workload that carries them.
  * @param {boolean} [options.streams] Whether the engine must stream output.
+ * @param {boolean} [options.measures] Whether the engine must measure every value of a container. Its machine must have memory accounting.
  * @param {object[]} [options.unsafeOptions] Engine options this provider must refuse, one sample for each rule
  *   its schema keeps: a privilege, a host namespace, a host path, a device, a wider publication, a label.
  * @param {string | boolean} [options.skip] Skips the whole suite, with a reason.
@@ -182,7 +183,7 @@ export function shape(runtime: Pick<Engine, 'type' | 'capabilities'>, workloads:
 }
 
 function containerSuite({ describe, it, before, after }: Harness, name: string, {
-  open, image = 'busybox:1.37', listener, skip = false, timeout = 60_000, engineOptions, unsafeOptions = [], streams = false,
+  open, image = 'busybox:1.37', listener, skip = false, timeout = 60_000, engineOptions, unsafeOptions = [], streams = false, measures = false,
   command = ['sh', '-c', 'trap "exit 0" TERM; while :; do sleep 1; done'],
 }: ContainerOptions) {
   describe(`runtime conformance: ${name}`, { skip, timeout }, () => {
@@ -505,6 +506,16 @@ function containerSuite({ describe, it, before, after }: Harness, name: string, 
       await engine.exec(made.container, expected, ['sh', '-c', 'i=0; while [ $i -lt 200000 ]; do i=$((i + 1)); done']);
       const after = required(await engine.usage(made.container, expected));
       assert.ok(typeof before.cpuSeconds === 'number' && typeof after.cpuSeconds === 'number' && after.cpuSeconds > before.cpuSeconds, 'CPU time rises with work');
+      if (measures) {
+        const { memoryBytes, networkReceivedBytes, networkSentBytes, processes } = after;
+        for (const value of [memoryBytes, networkReceivedBytes, networkSentBytes, processes]) assert.equal(typeof value, 'number', JSON.stringify(after));
+        assert.equal(after.memoryLimitBytes, 'none', JSON.stringify(after));
+        const limited = await s.begin(store, { engine },
+          ({ run }) => launch(run, engine, { start: true, argv: ['sleep', '60'], engineOptions: { memory: '64m' } }));
+        const usage = required(await engine.usage(limited.result.container, expectedFor(limited.record, limited.result.container)));
+        assert.equal(usage.memoryLimitBytes, 64 * 1024 * 1024, JSON.stringify(usage));
+        assert.deepEqual((await s.down(store, limited.record.id, { engine })).issues, []);
+      }
       for (const value of Object.values(after)) assert.ok(value === 'unavailable' || value === 'none' || (typeof value === 'number' && value >= 0));
       assert.notEqual(after.memoryBytes, 0, 'a running container uses memory');
       assert.notEqual(after.processes, 0, 'a running container has a process');

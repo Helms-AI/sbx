@@ -73,7 +73,7 @@ void test('the CPU time of a group never falls when a process ends or its number
 
 void test('a real process group is measured on this machine', async (t) => {
   // The leader stands for the guard. Its child does the work.
-  const work = 'for(const end=Date.now()+400;Date.now()<end;);console.log("up");setInterval(()=>{},1000)';
+  const work = 'while(process.cpuUsage().user<300000);console.log("up");setInterval(()=>{},1000)';
   const guard = `require('child_process').spawn(process.execPath,['-e',${JSON.stringify(work)}],{stdio:'inherit'});setInterval(()=>{},1000)`;
   const leader = spawn(process.execPath, ['-e', guard], { detached: true, stdio: ['ignore', 'pipe', 'inherit'] });
   const group = present(leader.pid);
@@ -81,7 +81,7 @@ void test('a real process group is measured on this machine', async (t) => {
   await once(leader.stdout, 'data');
   const usage = present((await groupMeter()(new Set([group]))).get(group));
   assert.equal(usage.processes, 1);
-  assert.ok(typeof usage.cpuSeconds === 'number' && usage.cpuSeconds >= 0.1 && usage.cpuSeconds < 30, String(usage.cpuSeconds));
+  assert.ok(typeof usage.cpuSeconds === 'number' && usage.cpuSeconds >= 0.25 && usage.cpuSeconds < 30, String(usage.cpuSeconds));
   assert.ok(typeof usage.memoryBytes === 'number' && usage.memoryBytes > 5_000_000, String(usage.memoryBytes));
   assert.equal(usage.networkSentBytes, 'unavailable');
 });
@@ -109,16 +109,43 @@ void test('a supervisor measures each workload by itself, once for all clients t
   const [first, second] = await Promise.all([read(), read()]);
   assert.equal(first, second);
   assert.equal(calls, 2);
-  assert.deepEqual(first, { sampledAt: 5, workloads: {
-    web: { generation: 'g1', ...web }, db: { generation: 'g2', ...unmeasured }, api: { generation: 'g3', ...unmeasured, processes: 2 },
-    done: { generation: 'g4', ...unmeasured }, new: { generation: 'g5', ...unmeasured },
+  assert.deepEqual(first, { workloads: {
+    web: { generation: 'g1', sampledAt: 5, ...web }, db: { generation: 'g2', sampledAt: null, ...unmeasured },
+    api: { generation: 'g3', sampledAt: 5, ...unmeasured, processes: 2 },
+    done: { generation: 'g4', sampledAt: null, ...unmeasured }, new: { generation: 'g5', sampledAt: null, ...unmeasured },
   } });
   const failing = () => Promise.reject(new Error('no ps'));
   for (const ctx of [readerContext(undefined), readerContext(() => assert.fail('it does not run'), false)]) {
     const { workloads } = await usageReader(ctx, failing)();
-    assert.deepEqual(workloads['web'], { generation: 'g1', ...unmeasured });
-    assert.deepEqual(workloads['api'], { generation: 'g3', ...unmeasured });
+    assert.deepEqual(workloads['web'], { generation: 'g1', sampledAt: null, ...unmeasured });
+    assert.deepEqual(workloads['api'], { generation: 'g3', sampledAt: null, ...unmeasured });
   }
+});
+
+void test('a container that never answers delays only itself, and is not asked again meanwhile', async () => {
+  const web = present(containerUsage(running, machine));
+  const calls: string[] = [];
+  let now = 100;
+  const ctx = { ...readerContext((id) => {
+    calls.push(id);
+    return id === 'c1' ? new Promise(() => {}) : Promise.resolve(web);
+  }), clock: () => now };
+  const meter = () => Promise.resolve(new Map([[70, { ...unmeasured, processes: 2 }]]));
+  const read = usageReader(ctx, meter, 50);
+  const first = await Promise.race([read(), delay(2_000)]);
+  assert.ok(first, 'the others are reported in time');
+  assert.deepEqual(first.workloads['web'], { generation: 'g1', sampledAt: null, ...unmeasured });
+  assert.deepEqual(first.workloads['db'], { generation: 'g2', sampledAt: 100, ...web });
+  assert.equal(first.workloads['api']?.processes, 2);
+  now = 200;
+  assert.equal((await read()).workloads['db']?.sampledAt, 200);
+  assert.deepEqual(calls, ['c1', 'c2', 'c2']);
+
+  // The same holds for a process list that hangs.
+  let lists = 0;
+  const stuck = usageReader(ctx, () => { lists += 1; return new Promise(() => {}); }, 50);
+  for (let round = 0; round < 2; round++) assert.equal((await stuck()).workloads['api']?.processes, 'unavailable');
+  assert.equal(lists, 1);
 });
 
 async function fixture(t: TestContext) {
@@ -157,7 +184,7 @@ async function fixture(t: TestContext) {
   return { store, add, watch };
 }
 const only = (lines: Data[], type: string) => lines.filter((line) => textField(line, 'type') === type);
-const report = (seconds: number): UsageReport => ({ sampledAt: 1_000, workloads: { web: { ...unmeasured, generation: 'g1', cpuSeconds: seconds } } });
+const report = (seconds: number): UsageReport => ({ workloads: { web: { ...unmeasured, generation: 'g1', sampledAt: 1_000, cpuSeconds: seconds } } });
 
 void test('watch asks for use only on request, and one silent supervisor holds up nobody', async (t) => {
   const f = await fixture(t);
@@ -173,11 +200,11 @@ void test('watch asks for use only on request, and one silent supervisor holds u
     only(seen, 'usage').some((line) => field(line, 'run') === gone.id), { usageMs: 60 });
   const samples = only(lines, 'usage');
   const first = present(samples.find((line) => field(line, 'run') === good.id));
-  assert.equal(field(first, 'sampledAt'), '1970-01-01T00:00:01.000Z');
-  assert.deepEqual(field(first, 'workloads'), { web: { ...unmeasured, generation: 'g1', cpuSeconds: 1 } });
+  assert.equal(field(first, 'answered'), true);
+  assert.deepEqual(field(first, 'workloads'), { web: { ...unmeasured, generation: 'g1', sampledAt: '1970-01-01T00:00:01.000Z', cpuSeconds: 1 } });
   const missing = present(samples.find((line) => field(line, 'run') === gone.id));
-  assert.equal(field(missing, 'sampledAt'), null);
-  assert.deepEqual(field(missing, 'workloads'), { web: { ...unmeasured, generation: 'g1' } });
+  assert.equal(field(missing, 'answered'), false);
+  assert.deepEqual(field(missing, 'workloads'), { web: { ...unmeasured, generation: 'g1', sampledAt: null } });
   assert.ok(!samples.some((line) => [silent.id, stopped.id].some((id) => id === field(line, 'run'))));
 });
 
@@ -193,8 +220,8 @@ void test('a reader that has fallen behind gets only the newest sample', async (
 void test('a reply that makes no sense counts as not measured', async (t) => {
   const f = await fixture(t);
   const run = await f.add('ready');
-  const replies = [{ statusCode: 400, result: {} }, { statusCode: 200, result: { sampledAt: 'x', workloads: {} } },
-    { statusCode: 200, result: { sampledAt: 0, workloads: { web: { generation: 7, cpuSeconds: -1, memoryLimitBytes: 'none', processes: 'many' }, db: null } } }];
+  const replies = [{ statusCode: 400, result: {} }, { statusCode: 200, result: { workloads: 'x' } },
+    { statusCode: 200, result: { workloads: { web: { generation: 7, sampledAt: 1e300, cpuSeconds: -1, memoryLimitBytes: 'none', processes: 'many' }, db: null } } }];
   const seen: UsageSample[] = [];
   for (const reply of replies) {
     const usage = usageWatch(10, () => Promise.resolve(reply));
@@ -208,8 +235,8 @@ void test('a reply that makes no sense counts as not measured', async (t) => {
     assert.deepEqual(usage.take(), []);
     usage.close();
   }
-  assert.deepEqual(seen.map(({ sampledAt }) => sampledAt), [null, null, '1970-01-01T00:00:00.000Z']);
+  assert.deepEqual(seen.map(({ answered }) => answered), [false, false, true]);
   assert.deepEqual(present(seen[2]).workloads, {
-    web: { ...unmeasured, generation: null, memoryLimitBytes: 'none' }, db: { ...unmeasured, generation: null },
+    web: { ...unmeasured, generation: null, sampledAt: null, memoryLimitBytes: 'none' }, db: { ...unmeasured, generation: null, sampledAt: null },
   });
 });
