@@ -14,7 +14,7 @@ import { RunError } from './errors.ts';
 import { publicRun } from './query.ts';
 import { runVersion, scopedTree, selectRun } from './store.ts';
 
-const eventLimit = 256 * 1024;
+export const eventLimit = 256 * 1024;
 const statusTimeout = 2_000;
 const ended = ({ status }: RunRecord) => ['stopped', 'failed'].includes(status);
 
@@ -40,7 +40,7 @@ export async function readRunStatus({ clock = Date.now, ...options }: StatusRequ
   return { version: runVersion, id: record.id, live: Boolean(supervisor), run, ...(supervisor && { supervisor }) };
 }
 
-function openEvents(path: string): number {
+export function openEvents(path: string): number {
   let fd;
   try {
     fd = openSync(path, constants.O_NOFOLLOW | constants.O_NONBLOCK | constants.O_RDONLY);

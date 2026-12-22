@@ -17,8 +17,8 @@ import { RunError } from '../src/run/errors.ts';
 
 const project = fileURLToPath(new URL('../', import.meta.url));
 const bin = join(project, 'bin', 'sbx.ts');
-const names = ['inventory', 'doctor', 'validate', 'plan', 'init', 'trust', 'up', 'ls', 'status', 'check', 'logins', 'logs', 'down', 'gc', 'volume',
-  'recipes', 'providers', 'config', 'detect', 'plugin', 'spi'];
+const names = ['inventory', 'doctor', 'validate', 'plan', 'init', 'trust', 'up', 'ls', 'status', 'watch', 'check', 'logins', 'logs', 'down', 'gc', 'volume',
+  'recipes', 'providers', 'config', 'detect', 'plugin', 'spi', 'capabilities'];
 
 const help = `Usage:
   sbx inventory [--tree <directory>] [--compose <file>]
@@ -40,6 +40,7 @@ const help = `Usage:
       [--config <file>] [--profile <name>] [--input <name=value>]... [--docker-socket <path>] [--seed <number>]
   sbx ls [--run-store <directory>] [--tree <directory> | --all]
   sbx status [<run-id>] [--run-store <directory>] [--tree <directory>] [--watch]
+  sbx watch [--run-store <directory>] [--tree <directory> | --all] [--since <cursor>] [--heartbeat <seconds>]
   sbx check [<run-id>] [--run-store <directory>] [--tree <directory>]
   sbx logins [<run-id>] [--run-store <directory>] [--tree <directory>]
   sbx logs <run-id> [--run-store <directory>] [--tree <directory>]
@@ -60,6 +61,7 @@ const help = `Usage:
   sbx plugin test <name> [--plugin-store <directory>]
   sbx spi status [--tree <directory>]
   sbx spi context-provider [--run-store <directory>]
+  sbx capabilities [--json]
 
 Grant store defaults to ~/.sbx-grants. Run store defaults to ~/.sbx-runs.
 Plug-in store defaults to ~/.config/sbx/plugins. Commands that compile a plan or resolve providers also take --plugin-store.
@@ -80,7 +82,7 @@ async function run<P, R extends object | undefined>(registry: Commands<P, R>, ..
 void test('the registry lists the built-in commands, each with its own flags, usage and execution', () => {
   assert.deepEqual(commands.list().map(({ type }) => type), names);
   assert.deepEqual(commands.types(), [...names].sort());
-  assert.equal(builtinCommands.length, 21);
+  assert.equal(builtinCommands.length, 23);
   const fallbacks = Object.values(failures);
   for (const command of commands.list()) {
     assert.equal(commands.get(command.type), command);
@@ -96,8 +98,8 @@ void test('the registry lists the built-in commands, each with its own flags, us
   assert.equal(fallback('trust'), 'TRUST_FAILED');
   assert.equal(fallback('plugin'), 'PLUGIN_FAILED');
   assert.deepEqual(commands.get('plugin').actions, ['add', 'ls', 'remove', 'test']);
-  for (const type of ['up', 'ls', 'status', 'logs', 'logins', 'check', 'down', 'gc']) assert.equal(fallback(type), 'RUN_FAILED');
-  for (const type of ['doctor', 'validate', 'plan', 'init', 'recipes', 'providers', 'config', 'spi']) {
+  for (const type of ['up', 'ls', 'status', 'watch', 'logs', 'logins', 'check', 'down', 'gc']) assert.equal(fallback(type), 'RUN_FAILED');
+  for (const type of ['doctor', 'validate', 'plan', 'init', 'recipes', 'providers', 'config', 'spi', 'capabilities']) {
     assert.equal(fallback(type), 'PLAN_FAILED');
   }
   assert.deepEqual(commands.get('spi').actions, ['status', 'context-provider']);
@@ -147,7 +149,7 @@ void test('each command rejects flags, positionals and values outside its own ru
     ['trust', 'revoke', '--exec-dir', 'bin'], ['trust', 'revoke', '--profile', 'dev'], ['trust', 'review', '--run-store', 'runs'],
     ['up', 'a'.repeat(8)], ['up', '--seed', 'five'], ['up', '--seed', '1.5'], ['up', '--seed', '9007199254740992'], ['up', '--apply'],
     ['ls', '--all', '--tree', 'tree'], ['ls', '--compose', 'compose.yaml'], ['ls', '--docker-socket', 'docker.sock'],
-    ['ls', '--grant-store', 'grants'], ['check', '--all'], ['check', 'a', 'b'], ['logs'], ['logs', '--profile', 'dev', 'a'.repeat(8)],
+    ['ls', '--grant-store', 'grants'], ['check', '--all'], ['watch', '--all', '--tree', 'tree'], ['watch', '--heartbeat', '0'], ['watch', 'a'.repeat(8)], ['capabilities', 'x'], ['check', 'a', 'b'], ['logs'], ['logs', '--profile', 'dev', 'a'.repeat(8)],
     ['logins', '--docker-socket', 'docker.sock'], ['down', '--apply'], ['down', '--config', 'sandbox.yaml'], ['gc', 'a'.repeat(8)],
     ['gc', '--all'], ['doctor', '--run-store', 'runs'], ['doctor', '--linked-root', 'roots'],
     ['status', 'a', 'b'], ['status', '--all'], ['status', '--apply'], ['status', '--docker-socket', 'docker.sock'],

@@ -32,6 +32,8 @@ export type Logins = Record<string, {username: string; email?: string; password?
 export interface RunStore extends RunReader, VolumeFiles {
   readonly id: Identity<'store'> | undefined;
   logPath(id: string): string;
+  /** Changes whenever the run's journal is replaced. Null when there is none. */
+  stamp(id: string): Promise<string | null>;
   eventsPath(id: string): string;
   workPath(id: string): string;
   saveIdentities(id: string, identities: Logins): Promise<void>;

@@ -60,6 +60,8 @@ export interface Values {
   detect?: boolean;
   suggest?: boolean;
   watch?: boolean;
+  since?: string;
+  heartbeat?: string;
   acp?: boolean;
   prompt?: string;
   harness?: string;
@@ -81,7 +83,7 @@ function flags(value: Record<string, Parsed>): value is Values {
   return ['help', 'version', 'json', 'detect', 'suggest', 'watch', 'acp', 'write', 'all', 'apply', 'explain', 'env-templates'].every(key =>
     value[key] === undefined || typeof value[key] === 'boolean') &&
     ['tree', 'prompt', 'harness', 'profile', 'seed', 'app', 'confirm', 'compose', 'config',
-      'plugin-store', 'grant-store', 'run-store', 'docker-socket'].every(key => value[key] === undefined || typeof value[key] === 'string') &&
+      'plugin-store', 'grant-store', 'run-store', 'docker-socket', 'since', 'heartbeat'].every(key => value[key] === undefined || typeof value[key] === 'string') &&
     ['harness-or-first-available', 'input', 'suggest-file', 'linked-root', 'exec-dir'].every(key => {
       const list = value[key];
       return list === undefined || (Array.isArray(list) && list.every(item => typeof item === 'string'));
@@ -108,7 +110,7 @@ const shared: ParseArgsOptionsConfig = {
   prompt: text,
 };
 const sharedNames = new Set(['json', 'acp', 'harness', 'harness-or-first-available', 'prompt']);
-const acpDisallowedTypes = new Set(['up', 'trust', 'logins']);
+const acpDisallowedTypes = new Set(['up', 'trust', 'logins', 'watch']);
 
 function validAcpFlags<Printed, Result>(command: Command<CommandInput<Printed>, Result> | null, values: Values, positionals: readonly string[]): boolean {
   const hasAcp = values.acp === true;

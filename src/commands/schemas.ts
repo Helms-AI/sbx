@@ -257,6 +257,20 @@ const outputSchemas = Object.freeze({
       contracts: { type: 'array', items: { type: 'object', required: ['contract', 'role', 'enabled'] } },
     },
   },
+  capabilities: {
+    title: 'sbx capabilities report',
+    type: 'object',
+    additionalProperties: false,
+    required: ['version', 'packageVersion', 'commands', 'features', 'runtimes', 'schemas'],
+    properties: {
+      version: versionField,
+      packageVersion: { type: 'string' },
+      commands: { type: 'array', items: { type: 'string' } },
+      features: { type: 'object', additionalProperties: { type: 'integer', minimum: 1 } },
+      runtimes: { type: 'array', items: { type: 'object', required: ['type', 'workloads', 'capabilities'] } },
+      schemas: { type: 'object', additionalProperties: { type: 'array', items: { type: 'string' } } },
+    },
+  },
   genericJson: {
     title: 'sbx versioned JSON response',
     type: 'object',
@@ -306,6 +320,7 @@ export function resolveCommandOutputSchema(commandName: string, positionals: rea
   else if (commandName === 'config') key = positionals[0] === 'render' ? 'configRender' : 'configExplain';
   else if (commandName === 'plugin') key = 'plugin';
   else if (commandName === 'spi') key = 'spiStatus';
+  else if (commandName === 'capabilities') key = 'capabilities';
 
   const schema = outputSchemas[key];
   const { issues: _issues, ...reportProperties } = planSchema.properties;

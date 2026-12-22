@@ -1,5 +1,6 @@
-import type { CommandInput } from './dispatch.ts';
+import type { Action, CommandInput } from './dispatch.ts';
 import type { CommandResult } from './result.ts';
+import { capabilitiesCommand } from './capabilities.ts';
 import { detectCommands } from './detect.ts';
 import { planCommands } from './plan.ts';
 import { pluginCommands } from './plugin.ts';
@@ -15,9 +16,9 @@ export { failures, flag, list, text } from './options.ts';
 export { createCommandRegistry } from './registry.ts';
 
 // Help lists the commands in this order.
-export const builtinCommands = [
+export const builtinCommands: readonly Action[] = [
   ...planCommands, ...trustCommands, ...runCommands, ...recipeCommands, ...wiringCommands, ...detectCommands, ...pluginCommands,
-  ...spiCommands,
+  ...spiCommands, capabilitiesCommand(() => commands.list().map(({ type }) => type)),
 ];
 
 const registry = createCommandRegistry<CommandInput, CommandResult>();

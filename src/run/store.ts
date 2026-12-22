@@ -195,6 +195,16 @@ export async function openRunStore(input: string, { initialize = false, create =
         }
       }
     },
+    // Every save renames a new file into place, so the inode changes with the content.
+    async stamp(id: string): Promise<string | null> {
+      try {
+        const info = await lstat(base(id) + '.json', { bigint: true });
+        return `${info.ino}:${info.mtimeNs}:${info.size}`;
+      } catch (error) {
+        if (code(error) === 'ENOENT') return null;
+        throw error;
+      }
+    },
     async ids(): Promise<RunId[]> {
       const entries = await readdir(path);
       const ids = entries.filter((name) => name.endsWith('.json')).map((name) => name.slice(0, -5)).filter(validId).sort();
