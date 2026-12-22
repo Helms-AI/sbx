@@ -5,10 +5,12 @@ It reads the runtime files the directory already holds and compiles them into a
 plan. It runs the plan only after you approve it. Each run gets its own loopback
 ports, data and lifetime, and a journal that cleanup follows.
 
-sbx is an alpha. It can discover, validate, explain, approve, run and reconcile
-journaled instances. The npm package is `@ryanhelms/sbx` and the command is
-`sbx`. The package is not published to an npm registry. It ships as a tarball
-on a GitHub Release. sbx is licensed under [Apache-2.0](#license).
+sbx can discover, validate, explain, approve, run and reconcile journaled
+instances. Its configuration schemas are still `v1alpha1` and `v1alpha2`, so
+file formats and stored state may change between 0.x releases. The npm package
+is `@ryanhelms/sbx` and the command is `sbx`. The package is not published to an
+npm registry. It ships as a tarball on a GitHub Release. sbx is licensed under
+[Apache-2.0](#license).
 
 [SPEC.md](SPEC.md) is the normative specification. This file is the user guide
 and the reference.
@@ -130,7 +132,7 @@ mkdir "$scratch/home" "$scratch/prefix"
 HOME="$scratch/home" npm install --offline --ignore-scripts --no-audit --no-fund \
   --global=false --no-save --no-package-lock --prefix "$scratch/prefix" \
   --cache "$scratch/cache" --userconfig "$scratch/user.npmrc" \
-  --globalconfig "$scratch/global.npmrc" "$release_dir/ryanhelms-sbx-0.1.0-alpha.3.tgz"
+  --globalconfig "$scratch/global.npmrc" "$release_dir/ryanhelms-sbx-0.1.0.tgz"
 "$scratch/prefix/node_modules/.bin/sbx" --help
 ```
 
@@ -139,16 +141,16 @@ To put `sbx` on your `PATH`, install the tarball globally. Either give npm the
 file, or give it the URL of the asset on the GitHub Release.
 
 ```sh
-npm install -g ./ryanhelms-sbx-0.1.0-alpha.3.tgz
-npm install -g https://github.com/Helms-AI/sbx/releases/download/v0.1.0-alpha.3/ryanhelms-sbx-0.1.0-alpha.3.tgz
+npm install -g ./ryanhelms-sbx-0.1.0.tgz
+npm install -g https://github.com/Helms-AI/sbx/releases/download/v0.1.0/ryanhelms-sbx-0.1.0.tgz
 ```
 
 `@ryanhelms/sbx` is not on an npm registry, so `npm install @ryanhelms/sbx`
 does not work. See [Packaging](#packaging).
 
-### Settings compatibility across alpha releases
+### Settings compatibility across releases
 
-Alpha.0 through alpha.3 read `sbx.config/v1alpha1`. Alpha.0 rejects the
+Alpha.0 through alpha.3 and 0.1.0 read `sbx.config/v1alpha1`. Alpha.0 rejects the
 `spi`, `ai.default` and `ai.harnesses` fields with `INVALID_SETTINGS`.
 If the checkout accepts a config that the installed command rejects, check
 which executable your shell selects with `command -v sbx`. Alpha.0 predates
@@ -156,16 +158,16 @@ the version flag. For a managed installation, run the following from this
 checkout to upgrade the shim and check the installed command.
 
 ```sh
-node scripts/ensure-sbx.mts --expected-version 0.1.0-alpha.3 --no-shell-rc
+node scripts/ensure-sbx.mts --expected-version 0.1.0 --no-shell-rc
 sbx --version
 sbx providers ls
 ```
 
-For an npm installation, use the alpha.3 tarball above. Alpha.1 through alpha.3
+For an npm installation, use the 0.1.0 tarball above. Alpha.1 and later releases
 accept these settings without editing the config. Alpha.2 introduced persistent
 Docker volumes and the zero-port Docker startup fix.
 
-Alpha.3 uses `bin/sbx.ts` in a source checkout. Update scripts that invoke
+Since alpha.3, a source checkout uses `bin/sbx.ts`. Update scripts that invoke
 `node bin/sbx.js` directly from the checkout. The release tarball still ships
 compiled `bin/sbx.js` and exposes the same `sbx` command.
 
@@ -346,8 +348,8 @@ lists them under `providers`, with the instance this machine resolved:
 
 ```json
 "providers": {
-  "runtime": { "type": "docker", "version": "0.1.0-alpha.3", "instance": "docker-local" },
-  "processes": { "type": "native", "version": "0.1.0-alpha.3", "instance": "native" }
+  "runtime": { "type": "docker", "version": "0.1.0", "instance": "docker-local" },
+  "processes": { "type": "native", "version": "0.1.0", "instance": "native" }
 }
 ```
 
