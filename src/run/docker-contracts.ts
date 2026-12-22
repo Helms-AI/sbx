@@ -1,3 +1,4 @@
+import type { Readable } from 'node:stream';
 import type { Expected, HealthRequest, ResourceRequest, WorkloadRequest } from './providers.ts';
 
 export type { Expected, HealthRequest, ResourceRequest, WorkloadRequest };
@@ -107,6 +108,13 @@ export interface State { running: boolean; exitCode: number; health?: string | u
 export type IdentityRead = 'pinned' | 'fresh';
 /** `live` waits for new output. `since` is in seconds. */
 export interface FollowRequest { signal: AbortSignal; live: boolean; since?: number }
+export interface TerminalSize { rows: number; columns: number }
+export interface AttachRequest {
+  argv: string[]; env: string[]; tty: boolean; stdin?: Readable | undefined; cwd?: string | undefined; size?: TerminalSize | undefined;
+  /** Leaves the command. The engine does not end it. */
+  signal: AbortSignal;
+}
+export interface Attached { resize(size: TerminalSize): Promise<void>; exit: Promise<number> }
 export interface DockerApi {
   type: EngineName;
   close(): void;
@@ -118,6 +126,9 @@ export interface DockerApi {
   inspect(kind: ResourceKind, id: string): Promise<Observation | null>;
   find(kind: ResourceKind, labels: Marks): Promise<Observation[]>;
   exec(id: string, expected: Expected, argv: string[], options?: Attempt): Promise<Exit>;
+  /** Starts a command in a container with its input and output attached. A terminal joins both output streams as `stdout`. */
+  attach(id: string, expected: Expected, request: AttachRequest,
+    write: (stream: 'stdout' | 'stderr', chunk: Buffer) => void | Promise<void>): Promise<Attached>;
   logs(id: string, expected: Expected): Promise<string>;
   /** Delivers the exact output of a container as it arrives. Resolves once the container has stopped, and rejects if the stream breaks. */
   follow(id: string, expected: Expected, options: FollowRequest, write: (stream: 'stdout' | 'stderr', chunk: Buffer) => void): Promise<void>;

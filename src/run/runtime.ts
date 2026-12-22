@@ -22,6 +22,7 @@ import { executeChecks } from './stages/checks.ts';
 import { captureContainerLogs, required, createContext, liveStatus, publish } from './stages/context.ts';
 import { startControl } from './stages/lifecycle.ts';
 import { launchListeners } from './stages/listeners.ts';
+import { authorizeExec } from './stages/exec.ts';
 import { followContainers } from './stages/output.ts';
 import { awaitReadiness, checkDependencies, health } from './stages/readiness.ts';
 import { start } from './stages/start.ts';
@@ -113,7 +114,8 @@ async function execute(checked: Checked<Prepared>, options: Options, authority: 
         return { checks: await executeChecks(ctx, batchSignal) };
       },
       status: () => ({ status: liveStatus(ctx) }),
-      async extend(_signal, _replied, seconds) {
+      async extend(_signal, _replied, argument) {
+        const seconds = Number(argument);
         const expiresAt = await run.extend((current) => {
           signal.throwIfAborted();
           return extendedExpiry(current, plan.instance, seconds, ctx.clock());
@@ -122,6 +124,7 @@ async function execute(checked: Checked<Prepared>, options: Options, authority: 
         signal.throwIfAborted();
         return { expiresAt };
       },
+      exec: async (_signal, _replied, key) => ({ target: await authorizeExec(ctx, key) }),
       // Stops the run as a stop file does, once the reply that accepts the request has left.
       drain(_signal, replied) {
         void replied.then(() => cancel.abort());

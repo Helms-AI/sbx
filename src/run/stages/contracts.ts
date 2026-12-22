@@ -75,6 +75,8 @@ export interface Context extends Omit<Prepared, 'mounts'> {
   listeners: Map<string, Gateway>; seeds: Map<string, SeedReport>; jobStates: Map<string, JobState>;
   values: Values; passwords: string[]; redact(value: string): string; containers: Launcher;
   cancel: AbortController; signal: AbortSignal; home: string; tmp: string; configuration: string; pins: string;
+  /** The environment variables of a workload that carry a secret. */
+  secretNames(workload: Workload): string[];
   privateLogs: Set<string>; failedBuilds: Set<string>; pendingRestarts: Set<string>; logCursors: Map<string, string>;
   buildGeneration: number; buildFailure: Problem | undefined; reloadFailure: Problem | undefined; lastSummary: Summary | undefined;
   lastBuild: Map<string, string>; lastWatch: Map<string, string>; pendingBuild: {key: string; at: number} | undefined;

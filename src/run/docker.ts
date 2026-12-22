@@ -10,7 +10,7 @@ import { RunError } from './errors.ts';
 import type { ApiDialect, DockerApi, Execution, Expected, Marks, Observation, Publication, ResourceKind } from './docker-contracts.ts';
 
 interface ResponseData { status: number; value: unknown }
-type RequestOptions = [data: object | undefined, statuses: number[], timeout?: number, binary?: boolean];
+type RequestOptions = [data: object | undefined, statuses: number[], timeout?: number, binary?: boolean, alone?: boolean];
 type Method = 'GET' | 'POST' | 'DELETE';
 type Failure = () => RunError;
 
@@ -145,11 +145,11 @@ export function apiBackend(socketPath: string, dialect: ApiDialect): DockerApi {
   const apiRequest = (method: Method, path: string, ...rest: RequestOptions): Promise<ResponseData> => send(method, api + path, ...rest);
 
   async function send(method: Method, path: string, data: object | undefined, statuses: number[],
-    timeout = 10_000, binary = false): Promise<ResponseData> {
+    timeout = 10_000, binary = false, alone = false): Promise<ResponseData> {
     const body = data === undefined ? undefined : JSON.stringify(data);
     return new Promise((resolve, reject) => {
       const req = request({
-        socketPath, path, method, agent, signal: AbortSignal.timeout(timeout),
+        socketPath, path, method, agent: alone ? false : agent, signal: AbortSignal.timeout(timeout),
         headers: body === undefined ? {} : {
           'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body),
         },
@@ -223,6 +223,30 @@ export function apiBackend(socketPath: string, dialect: ApiDialect): DockerApi {
         response.destroy();
         reject(new RunError(response.statusCode === 500 ? 'ENGINE_EXEC_START' : 'ENGINE_OPERATION',
           `${label} refused to attach to the recorded exec.`));
+      });
+      req.once('error', () => reject(unavailable()));
+      req.end(body);
+    });
+  }
+
+  // Opens the stream of a created exec, with no limit on its duration or size.
+  function openExec(path: string, tty: boolean, signal: AbortSignal): Promise<Duplex> {
+    return new Promise((resolve, reject) => {
+      const body = JSON.stringify({ Detach: false, Tty: tty });
+      const req = request({
+        socketPath, path: api + path, method: 'POST', agent: false, signal,
+        headers: { Connection: 'Upgrade', Upgrade: 'tcp',
+          'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) },
+      });
+      req.once('upgrade', (_response, socket, head) => {
+        // A write can fail after the reader below has finished.
+        socket.on('error', () => {});
+        if (head.length) socket.unshift(head);
+        resolve(socket);
+      });
+      req.once('response', (response) => {
+        response.destroy();
+        reject(new RunError('ENGINE_OPERATION', `${label} refused to attach to the recorded exec.`));
       });
       req.once('error', () => reject(unavailable()));
       req.end(body);
@@ -408,6 +432,68 @@ export function apiBackend(socketPath: string, dialect: ApiDialect): DockerApi {
         }
         await delay(20, undefined, { signal: attempt });
       }
+    },
+    async attach(id, expected, { argv, env, tty, stdin, cwd, size, signal }, write) {
+      const container = await confirm('container', id, expected);
+      if (!container?.running) throw new RunError('OWNERSHIP_MISMATCH', 'The recorded container is no longer running.');
+      signal.throwIfAborted();
+      const { value: created } = await apiRequest('POST', objectPath('container', id) + '/exec', {
+        Cmd: argv, Env: env, Tty: tty, AttachStdin: stdin !== undefined, AttachStdout: true, AttachStderr: true,
+        ...(cwd !== undefined && { WorkingDir: cwd }), ...(size && { ConsoleSize: [size.rows, size.columns] }),
+      }, [201]);
+      const execId = exactId(created);
+      const path = '/exec/' + execId;
+      // The shared connection can go idle and close during a long session. An exec ID names one exec of one engine.
+      const own = (method: Method, suffix: string, statuses: number[]) => apiRequest(method, path + suffix, undefined, statuses, 10_000, false, true);
+      const socket = await openExec(path + '/start', tty, signal);
+      const abort = () => socket.destroy(unavailable());
+      signal.addEventListener('abort', abort, { once: true });
+      if (signal.aborted) abort();
+
+      async function receive(): Promise<void> {
+        let writes: (void | Promise<void>)[] = [];
+        const decoder = frameDecoder((name, chunk) => { writes.push(write(name, chunk)); }, unexpected);
+        for await (const chunk of socket as AsyncIterable<Buffer>) {
+          writes = [];
+          if (tty) writes.push(write('stdout', chunk));
+          else decoder.push(chunk);
+          await Promise.all(writes);
+        }
+        if (!tty) decoder.end();
+      }
+      async function finish(): Promise<number> {
+        let failure: unknown;
+        try {
+          stdin?.pipe(socket);
+          await receive();
+        } catch (error) {
+          // A command that ends without reading all its input breaks the stream. Its exit code still counts.
+          failure = error;
+        } finally {
+          stdin?.unpipe(socket);
+          socket.destroy();
+          signal.removeEventListener('abort', abort);
+        }
+        for (;;) {
+          signal.throwIfAborted();
+          const { value } = await own('GET', '/json', [200]);
+          const running = field(value, 'Running');
+          if (field(value, 'ID') !== execId || field(value, 'ContainerID') !== id || typeof running !== 'boolean') throw unexpected();
+          if (!running) {
+            const code = field(value, 'ExitCode');
+            if (typeof code !== 'number' || !Number.isInteger(code)) throw unexpected();
+            return code;
+          }
+          if (failure) throw failure instanceof RunError ? failure : unavailable();
+          await delay(20, undefined, { signal });
+        }
+      }
+      return {
+        exit: finish(),
+        async resize({ rows, columns }) {
+          await own('POST', `/resize?h=${rows}&w=${columns}`, [200, 201]);
+        },
+      };
     },
     async logs(id, expected) {
       if (!(await confirm('container', id, expected))) return '';
