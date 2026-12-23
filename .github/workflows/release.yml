@@ -1,0 +1,123 @@
+name: release
+
+# Builds a release without secrets, then signs and publishes it from the protected `release` environment, which waits
+# for the owner. Without `publish`, a throwaway key signs the files and nothing is published.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The version in package.json, without a v
+        required: true
+      publish:
+        description: Sign with the release key and publish
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency: release
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ inputs.version }}
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - name: Check the version and the branch
+        run: |
+          test "$VERSION" = "$(node -p 'require("./package.json").version')"
+          test "$GITHUB_REF" = refs/heads/main
+      - name: Check that the release is new
+        if: inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tags="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$VERSION" --jq '.[].ref')"
+          if grep -qxF "refs/tags/v$VERSION" <<<"$tags"; then echo "v$VERSION exists"; exit 1; fi
+      - run: npm ci --ignore-scripts
+      - run: npm ci --prefix tools --ignore-scripts
+      - run: node scripts/package-alpha.mts "$RUNNER_TEMP/release"
+      - name: Show what is to be signed
+        run: |
+          { echo "## sbx $VERSION at $GITHUB_SHA"; echo '```'; (cd "$RUNNER_TEMP/release" && sha256sum -- *); echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        if: inputs.publish
+        with:
+          subject-path: ${{ runner.temp }}/release/*
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+          if-no-files-found: error
+
+  dry-run:
+    if: ${{ !inputs.publish }}
+    needs: build
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+      - name: Sign with a throwaway key and verify
+        run: |
+          openssl genpkey -algorithm ed25519 -outform DER -out "$RUNNER_TEMP/key"
+          public="$(openssl pkey -inform DER -in "$RUNNER_TEMP/key" -pubout -outform DER | tail -c 32 | base64 -w0)"
+          SBX_RELEASE_KEY="$(base64 -w0 "$RUNNER_TEMP/key")" node scripts/sign-release.mts "$RUNNER_TEMP/release" "$VERSION" "$public"
+          rm "$RUNNER_TEMP/key"
+          node scripts/verify-release.mts "$RUNNER_TEMP/release" "$VERSION" "$public"
+
+  publish:
+    if: inputs.publish
+    needs: build
+    runs-on: ubuntu-latest
+    environment: release
+    env:
+      VERSION: ${{ inputs.version }}
+    permissions:
+      contents: write
+    steps:
+      # No dependency is installed here, so only this repository's code runs beside the key.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+      - name: Sign
+        env:
+          SBX_RELEASE_KEY: ${{ secrets.SBX_RELEASE_KEY }}
+        run: node scripts/sign-release.mts "$RUNNER_TEMP/release" "$VERSION"
+      - run: node scripts/verify-release.mts "$RUNNER_TEMP/release" "$VERSION"
+      # A published release may be immutable, so every file is there before it is published.
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          case "$VERSION" in *-*) kind=(--prerelease --latest=false) ;; *) kind=(--latest) ;; esac
+          gh release create "v$VERSION" "$RUNNER_TEMP"/release/* --draft --target "$GITHUB_SHA" --title "sbx $VERSION" --generate-notes
+          gh release edit "v$VERSION" --draft=false "${kind[@]}"

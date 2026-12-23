@@ -98,6 +98,7 @@ and the reference.
   - [Gated tests](#gated-tests)
   - [Conformance](#conformance)
   - [Packaging](#packaging)
+  - [Signed releases](#signed-releases)
 - [License](#license)
 
 ## Requirements and install
@@ -3655,6 +3656,43 @@ that a changed `LICENSE` changes the installed-package hash that trust records.
 The release is a GitHub Release that carries the tarball, its `.sha256` file
 and `installation.json`. Publication to an npm registry is not approved. The
 manifest keeps `"private": true`, so `npm publish` refuses to run.
+
+### Signed releases
+
+> [!NOTE]
+> No published release is signed yet. `v0.1.0`, `v0.2.0-alpha.1` and
+> `v0.2.0-alpha.2` stay unsigned.
+
+A signed release adds three files:
+
+| File | Content |
+| --- | --- |
+| `release.json` | The version, the oldest Node.js that runs it, the schema versions, and the name, size and SHA-256 of every other file. |
+| `release.json.sig` | The Ed25519 signature of the exact bytes of `release.json`: 64 bytes in padded base64, with at most one newline after it. |
+| `<tarball>.sig` | The same kind of signature, over the tarball alone. `scripts/ensure-sbx.mts` checks it when it is given a key. |
+
+To check a release, download all its files into an empty directory. Then run this from
+a checkout of this repository. It needs no network and no dependencies:
+
+```sh
+node scripts/verify-release.mts <release-directory> <version>
+```
+
+It fails if a file was changed, is missing or isn't listed. The trusted keys are in that
+script. Never take a key from the release itself.
+
+For another program that reads `release.json`:
+
+1. Check the signature over the received bytes before you parse them.
+2. Refuse another `version` or `purpose`, and ignore fields you don't know.
+3. Compare the release version, then each file's size and SHA-256.
+4. Choose the key by `keyId`, the SHA-256 of the raw 32-byte key. Before sbx changes its
+   key, a release signed with the old key names the new one.
+
+**To publish**, start the `release` workflow from `main`. It builds and checks the tarball
+without any secret and shows its digests. The key is in the protected GitHub environment
+`release`, so signing waits until the owner approves that run. Without `publish`, the
+workflow signs with a throwaway key and publishes nothing.
 
 ## License
 
