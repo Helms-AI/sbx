@@ -498,8 +498,8 @@ void test('providers ls lists every port, its types, the instances and where eac
   const { exitCode, result } = await sbx('providers', 'ls', '--tree', env.tree, '--json');
   assert.equal(exitCode, 0);
   assert.deepEqual(field(result, 'ports', 0), {
-    port: 'runtime', configurable: true, types: ['docker', 'kubernetes', 'podman'], bound: null,
-    error: { code: 'PROVIDER_UNKNOWN', message: 'No runtime provider is named "nomad". Known: docker, kubernetes, native, podman.',
+    port: 'runtime', configurable: true, types: ['apple', 'docker', 'kubernetes', 'podman'], bound: null,
+    error: { code: 'PROVIDER_UNKNOWN', message: 'No runtime provider is named "nomad". Known: apple, docker, kubernetes, native, podman.',
       location: { file: shared, line: 3, column: 3 } },
   });
   assert.deepEqual(listField(result, 'instances').filter(item => !field(item, 'known')).map(item => field(item, 'name')), []);

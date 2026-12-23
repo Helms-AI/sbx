@@ -35,8 +35,12 @@ export function parseImageReference(reference: string): Pick<PullTarget, 'name' 
   return { name, digest };
 }
 
-/** The platforms the plan needs this image for. Empty when no container takes the reference from the engine. */
-export function imagePlatforms(plan: PulledPlan, reference: string, engine: string): (string | undefined)[] {
+/**
+ * The platforms the plan needs this image for. Empty when no container takes the reference from the engine.
+ * A run in virtual machines also needs the engine image that this release of sbx names. The approval pins the release.
+ */
+export function imagePlatforms(plan: PulledPlan, reference: string, engine: string, engineImage?: string): (string | undefined)[] {
+  if (reference === engineImage && plan.capabilities.containers.length) return [undefined];
   // A plug-in or a build supplies its own image, so its reference was never meant for a registry.
   const users = plan.capabilities.containers.filter(({ image, imageSource, build }) => image === reference && !imageSource && !build);
   return [...new Set(users.map(({ id }) => {
@@ -70,7 +74,7 @@ export async function pullImage({ values, reference, launcher, signal, write }: 
 
   await withApprovedPlan(options, authority, async ({ plan }) => {
     const { type } = providers.runtime.instance;
-    const platforms = imagePlatforms(plan, reference, type);
+    const platforms = imagePlatforms(plan, reference, type, providers.records.runtime?.isolation?.engineImage);
     if (!platforms.length) {
       deny('TRUST_IMAGE', 'No container of the approved plan uses this exact image reference. --profile selects another profile.');
     }

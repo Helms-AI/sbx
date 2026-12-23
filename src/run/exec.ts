@@ -85,7 +85,7 @@ function openEngine(record: RunRecord): Engine {
   const engine = binding && runtimeProviders.has(binding.type) ? reopenProvider(binding) : undefined;
   if (engine && 'attach' in engine && typeof engine.attach === 'function') return engine as Engine;
   if (engine && 'close' in engine) engine.close?.();
-  throw new RunError('EXEC_UNSUPPORTED', 'The engine of this run cannot open commands. Docker, Podman and native services can.');
+  throw new RunError('EXEC_UNSUPPORTED', 'The engine of this run cannot open commands. Docker, Podman, Apple\'s container and native services can.');
 }
 
 async function withEngine<T>(record: RunRecord, effect: (engine: Engine) => Promise<T>): Promise<T> {

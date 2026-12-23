@@ -168,8 +168,8 @@ export async function reviewTrust(options: PlanRequest, authority: Authority): P
     ...(rendered && { frontend: { type: rendered.id, ...rendered.scope } }),
     linkedRoots: policy.linkedRoots, executableDirs: policy.executableDirs, grantStore: policy.store.path,
     providers: Object.fromEntries(Object.entries(providers)
-      .map(([port, { instance, type, version: release, executables }]) =>
-        [port, { type, version: release, instance, ...(executables && { executables }) }])),
+      .map(([port, { instance, type, version: release, executables, isolation }]) =>
+        [port, { type, version: release, instance, ...(executables && { executables }), ...(isolation && { isolation }) }])),
     capabilities: summarizeCapabilities(policy.capabilities),
   };
 }

@@ -501,6 +501,7 @@
         "ttlSeconds": { "type": "integer", "minimum": 1 },
         "maxTtlSeconds": { "type": "integer", "minimum": 1 },
         "expireWhenTreeVanishes": { "type": "boolean" },
+        "isolation": { "enum": ["shared-vm", "vm-per-container"] },
         "listeners": {
           "type": "object", "propertyNames": { "$ref": "#/definitions/id" },
           "additionalProperties": {

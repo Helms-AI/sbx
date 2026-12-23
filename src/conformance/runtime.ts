@@ -65,6 +65,8 @@ export const capabilityMethods = Object.freeze({
   logs: ['logs'],
   find: ['find'],
   mount: ['plan', 'create'],
+  'shared-vm': ['plan', 'create'],
+  'vm-per-container': ['plan', 'create'],
 });
 
 function methods(capability: string): string[] {

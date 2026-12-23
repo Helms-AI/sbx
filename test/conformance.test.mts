@@ -119,6 +119,23 @@ runtimeConformance('podman', {
   timeout: 180_000,
 });
 
+// Needs a Mac with Apple silicon where Apple's container service runs and holds busybox:1.37 and the engine image
+// (src/run/apple/intents.ts). SBX_TEST_CONTAINER is the absolute path of the command.
+runtimeConformance('apple', {
+  skip: process.env['SBX_TEST_APPLE'] !== '1' && 'set SBX_TEST_APPLE=1 to use Apple\'s container on this Mac',
+  open: () => engine(runtimeProviders.get('apple').open({ container: process.env['SBX_TEST_CONTAINER'] ?? '/usr/local/bin/container' })),
+  image: 'busybox:1.37',
+  listener: { command: ['httpd', '-f', '-p', '8093'], port: 8093 },
+  streams: true, measures: true, pullable,
+  engineOptions: { memory: '64m', cpus: 1, pidsLimit: 64, tmpfs: { '/scratch-tmp': { size: '1m' } }, stopSignal: 'SIGTERM' },
+  unsafeOptions: [
+    { privileged: true }, { networkMode: 'host' }, { pid: 'host' }, { ipc: 'host' }, { capAdd: ['SYS_ADMIN'] },
+    { binds: ['/:/host'] }, { devices: ['/dev/kmsg'] }, { ports: ['0.0.0.0:8093:8093'] }, { labels: { 'io.sandbox.run': 'x' } },
+    { platform: 'linux/amd64' }, { virtualization: true }, { ssh: true },
+  ],
+  timeout: 600_000,
+});
+
 // Needs a local cluster that holds busybox:1.37 on its nodes, such as one made by kind. SBX_TEST_KUBECTL is the
 // absolute path of kubectl, SBX_TEST_KUBE_CONTEXT the context, and SBX_TEST_KUBECONFIG an optional kubeconfig.
 runtimeConformance('kubernetes', {

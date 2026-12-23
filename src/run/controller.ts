@@ -3,7 +3,7 @@ import type { Data, DataObject } from '../compose/yaml.ts';
 import { isData } from '../data.ts';
 import { newIdentity } from '../domain/identity.ts';
 import type { Plan } from '../plan/contracts.ts';
-import type { Expected, ResourceRequest, WorkloadRequest } from './providers.ts';
+import type { Expected, Member, ResourceRequest, WorkloadRequest } from './providers.ts';
 import type { Created, Observation, Publication, ResourceKind } from './docker-contracts.ts';
 import type { Logins, ProcessIdentity, ResourceRecord, RunRecord, RunStatus, RunStore } from './journal.ts';
 import type { Emit } from './events.ts';
@@ -27,7 +27,7 @@ interface ResourceDetails {
 }
 export interface Issue extends ResourceDetails {code: keyof typeof conflicts; message: string}
 type WorkRequest = Omit<WorkloadRequest, 'kind' | 'marks' | 'name'>;
-type CreateArgs = [kind: 'network', logical: string, request?: undefined] |
+type CreateArgs = [kind: 'network', logical: string, request?: {members: Member[]} | undefined] |
   [kind: 'volume', logical: string, request?: {network: {id: string}} | undefined] |
   [kind: 'container', logical: string, request: WorkRequest];
 type Read<T> = (expected: Expected, live: Observation) => T | Promise<T>;
@@ -235,7 +235,7 @@ export function journalController<TIntent extends object>(store: RunStore, recor
           // A request the engine cannot plan is refused here, before anything is journaled.
           const name = resource.name;
           const input: ResourceRequest = kind === 'container' ? {...request, kind: 'workload', name, marks: labels}
-            : kind === 'volume' ? {...request, kind: 'volume', name, marks: labels} : {kind, name, marks: labels};
+            : kind === 'volume' ? {...request, kind: 'volume', name, marks: labels} : {...request, kind, name, marks: labels};
           const planned = await engine.plan([input]);
           if (!Array.isArray(planned) || planned.length !== 1 || (!planned[0] || typeof planned[0] !== 'object' || Array.isArray(planned[0]))) {
             throw new RunError('ENGINE_RESPONSE', 'The engine did not plan exactly the requested resource.');

@@ -4,6 +4,7 @@ import type { RuntimeFactory } from '../plugins/runtime-port.ts';
 import type { EvidenceFactory } from '../plugins/runtime.ts';
 import type { Settings as Options } from '../plugins/methods.ts';
 import type { Pin } from '../plugins/store.ts';
+import type { Isolation } from '../plan/overlay.ts';
 import type { Layer, Machine, Settings } from './contracts.ts';
 
 export type Port = 'runtime' | 'processes';
@@ -52,8 +53,10 @@ export interface Evidence extends Candidate {
   provider: EvidenceFactory;
   overridden: Origin[];
 }
+/** For an engine that runs containers in virtual machines: how they share them, and the engine image each one starts from. */
+export interface VirtualMachines { mode: Isolation; engineImage: string }
 export type Pins = Record<string, { path: string; sha256: string }>;
-export interface RuntimeRecord { instance: string; type: string; version: string | null; options: Options; executables?: Pins }
+export interface RuntimeRecord { instance: string; type: string; version: string | null; options: Options; executables?: Pins; isolation?: VirtualMachines }
 export type Records = Record<Port, RuntimeRecord>;
 interface CapabilityBinding {
   instance: Pick<Instance, 'name' | 'type'>;
@@ -84,6 +87,7 @@ interface Container extends Workload {
 export interface CapabilityPlan {
   workloads?: readonly Workload[];
   capabilities?: {
+    network?: { isolation?: Isolation } | null;
     containers?: readonly Container[];
     native?: readonly Workload[];
     probes?: readonly (Workload & {probe?: {disabled?: boolean | string; kind?: string}})[];

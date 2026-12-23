@@ -58,6 +58,7 @@ and the reference.
 - [Engines](#engines)
   - [Docker](#docker)
   - [Podman](#podman)
+  - [Apple's container](#apples-container)
   - [Kubernetes](#kubernetes)
   - [Native](#native)
 - [Detection](#detection)
@@ -105,7 +106,7 @@ and the reference.
 | --- | --- |
 | Node.js | 24.x. `doctor` reports `NODE_UNSUPPORTED` for another version. |
 | Operating system | macOS or Linux. Native workloads and the stores need POSIX process groups, ownership and permissions. Windows is not supported. |
-| A container engine | Only for container workloads: Docker Engine 28 or newer on Linux, Docker Desktop with Engine 28 or newer on macOS, Podman 6.2 or newer on Linux, or a local Kubernetes cluster. See [Engines](#engines). |
+| A container engine | Only for container workloads: Docker Engine 28 or newer on Linux, Docker Desktop with Engine 28 or newer on macOS, Podman 6.2 or newer on Linux, Apple's `container` 1.8 or newer on a Mac with Apple silicon, or a local Kubernetes cluster. See [Engines](#engines). |
 | Images | Already on the engine. A run never pulls. [`image pull`](#image-pull) gets one approved image. |
 | Optional tools | `cue`, `jsonnet` or `pkl` for a [frontend](#writing-the-overlay-in-cue-jsonnet-or-pkl). `kubectl` for Kubernetes. An Agent Client Protocol agent for `--suggest`. |
 
@@ -253,7 +254,7 @@ and never names a tool itself.
 
 | Port | Built-in providers | Bindable in settings | Plug-in kind | Conformance suite | What a provider does |
 | --- | --- | --- | --- | --- | --- |
-| `runtime` | `docker`, `podman`, `kubernetes` | Yes: `bindings.runtime`, or `--docker-socket` | `runtime` | `test/conformance/runtime.ts` | Creates, starts, watches and removes the container workloads of a run. One engine for each run. |
+| `runtime` | `docker`, `podman`, `apple`, `kubernetes` | Yes: `bindings.runtime`, or `--docker-socket` | `runtime` | `test/conformance/runtime.ts` | Creates, starts, watches and removes the container workloads of a run. One engine for each run. |
 | `processes` | `native` | Yes: `bindings.processes` | None | `test/conformance/runtime.ts`, with `workloads: 'native'` | Starts, watches and stops native programs. It is the runtime port for native workloads. |
 | `source reader` | `compose`, `overlay` | No. The overlay's `source.kind` selects it. | `reader` | `test/conformance/source.ts` | Turns repo files into inventory rows. |
 | `recipe` | `builtin`, `repo` | No. Every source is asked. | `recipe-pack` | `test/conformance/recipes.ts` | Supplies safe defaults for known images. |
@@ -273,17 +274,19 @@ ports: the commands, the detectors and the configuration frontends.
 A runtime provider lists its **capabilities**. `validate` fails with
 `PROVIDER_CAPABILITY` when the plan needs one that the bound provider lacks.
 
-| Capability | Meaning | `docker` | `podman` | `kubernetes` | `native` |
-| --- | --- | --- | --- | --- | --- |
-| `containers`, `networks`, `volumes`, `images` | Runs container workloads on a private run network, with run volumes, from local images. | Yes | Yes | Yes | No |
-| `publish` | The engine publishes an endpoint on `127.0.0.1`. | Yes | Yes | No | No |
-| `forward` | sbx opens each TCP endpoint itself, with a forwarding process it owns. Stands in for `publish` when every endpoint is TCP. | No | No | Yes | No |
-| `scoped-volumes` | A volume lives inside the run network's boundary. | No | No | Yes | No |
-| `exec` | Runs a command in a workload. Seed jobs need it. | Yes | Yes | Yes | No |
-| `state`, `logs` | Reports workload state and health, and reads recent output. | Yes | Yes | Yes | No |
-| `find` | Looks up objects by ownership marks, only to settle a create with no reply. | Yes | Yes | Yes | No |
-| `mount` | Mounts one tree directory read-only. See [Mounting the tree](#mounting-the-tree-into-a-container). | Yes | No | No | No |
-| `processes` | Runs native programs in a supervised process group. | No | No | No | Yes |
+| Capability | Meaning | `docker` | `podman` | `apple` | `kubernetes` | `native` |
+| --- | --- | --- | --- | --- | --- | --- |
+| `containers`, `networks`, `volumes`, `images` | Runs container workloads on a private run network, with run volumes, from local images. | Yes | Yes | Yes | Yes | No |
+| `publish` | The engine publishes an endpoint on `127.0.0.1`. | Yes | Yes | Yes | No | No |
+| `forward` | sbx opens each TCP endpoint itself, with a forwarding process it owns. Stands in for `publish` when every endpoint is TCP. | No | No | No | Yes | No |
+| `scoped-volumes` | A volume lives inside the run network's boundary. | No | No | Yes | Yes | No |
+| `exec` | Runs a command in a workload. Seed jobs need it. | Yes | Yes | Yes | Yes | No |
+| `state`, `logs` | Reports workload state and health, and reads recent output. | Yes | Yes | Yes | Yes | No |
+| `find` | Looks up objects by ownership marks, only to settle a create with no reply. | Yes | Yes | Yes | Yes | No |
+| `mount` | Mounts one tree directory read-only. See [Mounting the tree](#mounting-the-tree-into-a-container). | Yes | No | No | No | No |
+| `shared-vm` | Runs all containers of a run in one virtual machine. See [Apple's container](#apples-container). | No | No | Yes | No | No |
+| `vm-per-container` | Runs each container in a virtual machine of its own. | No | No | No | No | No |
+| `processes` | Runs native programs in a supervised process group. | No | No | No | No | Yes |
 
 Pulling and building an image are capabilities an image source must list: `pull`
 and `build`. No built-in source lists either, so images must already be on the
@@ -508,7 +511,7 @@ are checked again after links are resolved.
 | `inputs.<id>` | A typed input: `type` (`string`, `number`, `boolean`, `file`, `port` or `url`), `default`, `values` and `sensitive`. Referenced as `${inputs.<id>}`. |
 | `identities.<id>` | A test login, written `<id>: {}`. At most 32. See [Seeding](#seeding). |
 | `jobs.<id>` | A one-shot command or a seed job. See [Jobs and builds](#jobs-and-builds). |
-| `instance` | `ttlSeconds`, `maxTtlSeconds`, `expireWhenTreeVanishes` and `listeners.<id>`. See [Lifetimes and background runs](#lifetimes-and-background-runs) and [Loopback gateway, routes and TLS](#loopback-gateway-routes-and-tls). |
+| `instance` | `ttlSeconds`, `maxTtlSeconds`, `expireWhenTreeVanishes`, [`isolation`](#apples-container) and `listeners.<id>`. See [Lifetimes and background runs](#lifetimes-and-background-runs) and [Loopback gateway, routes and TLS](#loopback-gateway-routes-and-tls). |
 | `routes.<id>` | A gateway route: `listener`, `match: {kind: exact or prefix, path}`, then `target` or `reject`, and optionally `stripPrefix` and `websocket`. |
 | `checks.<id>` | An HTTP check (`url`) or an argv check (`argv`). See [Checks](#checks). |
 
@@ -713,8 +716,8 @@ services:
 - Trust review lists it as a `mount` row with the real host directory. A run
   without that row in its grant stops with `TRUST_MOUNT`. The directory is
   checked again just before the container is created.
-- The engine must list the `mount` capability. Docker does. Podman and
-  Kubernetes do not. A runtime plug-in can't: the manifest schema does not
+- The engine must list the `mount` capability. Docker does. Podman,
+  Apple's `container` and Kubernetes do not. A runtime plug-in can't: the manifest schema does not
   accept `mount`. On an engine without it,
   `validate` fails with `PROVIDER_CAPABILITY`, and the engine is never sent a
   mount request.
@@ -783,6 +786,9 @@ no device, no publication and no label. The native engine takes no options.
 `engineOptions.podman` takes the same options, except `platform`. Podman's
 Docker API ignores a platform and would run the local image as it is, so sbx
 does not offer the option. A workload on Podman gets only `engineOptions.podman`.
+
+`engineOptions.apple` takes the same options as Podman. They apply to the container
+inside the virtual machine.
 
 The Kubernetes schema is an allow-list too. It holds one option:
 
@@ -1077,7 +1083,8 @@ supports:
 ```
 
 - An **instance** is one configured provider with a name, a `type` and that type's
-  options. Each type owns the schema of its options. Docker and Podman take `socket`.
+  options. Each type owns the schema of its options. Docker and Podman take `socket`. Apple's
+  `container` takes `container`.
   Kubernetes takes `context`, `kubectl`, `kubeconfig` and `namespacePrefix`. See
   [Kubernetes](#kubernetes).
 - A **binding** says which instance fills a port. It is an instance name or
@@ -1462,7 +1469,7 @@ Closing `sbx` ends the command and never the service. Two limits apply:
 - A force-quit (`kill -9`) leaves no time to end the command. In a container it then runs until the run ends. A native one is yours to stop.
 - To end a command, a container needs `/bin/sh`, `tr` and `/proc`. Without them, or if the command cleared its environment, `sbx` reports `EXEC_ABANDONED`. A background process that cleared its environment can't be found at all.
 
-Docker, Podman and native services are supported. Kubernetes and plug-in engines
+Docker, Podman, Apple's `container` and native services are supported. Kubernetes and plug-in engines
 are not.
 
 
@@ -1491,8 +1498,8 @@ It prints JSON lines. The last line of a pull that worked is the result:
 - **`totalBytes`** covers the layers whose size is known so far, so it can grow. It
   is `null` before the first.
 - **Public images only.** sbx sends no registry credentials. Pull a private image
-  with the engine's own command.
-- **Docker and Podman only.** Kubernetes and plug-in engines stop with
+  with the engine's own command. [Apple's `container`](#apples-container) differs.
+- **Docker, Podman and Apple's `container` only.** Kubernetes and plug-in engines stop with
   `PROVIDER_CAPABILITY`.
 - **The image stays.** It belongs to no run, so `down` and `gc` leave it on the
   engine.
@@ -1515,12 +1522,12 @@ sbx exec <run-id> --workload machine --tty --interactive --shell --tree "$tree"
 sbx down <run-id> --tree "$tree" --docker-socket "$socket"
 ```
 
-- **Use Docker or Podman.** On Kubernetes and plug-in engines a machine can start, but
+- **Use Docker, Podman or Apple's `container`.** On Kubernetes and plug-in engines a machine can start, but
   `exec` can't open it.
 - **Approval is per template.** One approval covers every run of it. Another template,
   or a change to the image or the limits, needs a new one. The approval covers the
   path of the copied files, not what is in them.
-- **Limits:** 2 GB of memory, 2 CPUs and, on Docker and Podman, 512 processes. An
+- **Limits:** 2 GB of memory, 2 CPUs and, except on Kubernetes, 512 processes. An
   engine that can't apply them refuses the run. An engine from a plug-in gets none:
   add its own `engineOptions` block to the template before you approve it.
 - **Lifetime:** one hour. `up --ttl` and `extend` can take it to eight hours.
@@ -1528,7 +1535,7 @@ sbx down <run-id> --tree "$tree" --docker-socket "$socket"
   that copy read-only at `/files`. Later changes to the folder don't reach it. The
   copy leaves out secrets, links, what `.gitignore` hides, and dependency and
   output folders. `skipped` counts them. It takes at most 4096 files, 16 MiB in one
-  file and 128 MiB in all. This needs Docker: Podman and Kubernetes
+  file and 128 MiB in all. This needs Docker: the other engines
   can't mount it.
 - **The image must have `sh`**, and must not set an entrypoint that changes the
   command. Commands run as the image's user, which is often root. With `--files`
@@ -1536,7 +1543,8 @@ sbx down <run-id> --tree "$tree" --docker-socket "$socket"
 
 > [!IMPORTANT]
 > This is a clean workspace, not strong isolation. The machine shares the engine's
-> kernel, and on Docker and Podman it can reach the internet. Don't run code in it that
+> kernel, except on [Apple's `container`](#apples-container), and it can reach the internet,
+> except on Kubernetes. Don't run code in it that
 > you wouldn't run in any other container.
 
 `down` removes the container, its network and its volumes. The template, its copy of
@@ -1569,7 +1577,7 @@ handled to `--since`.
 | `OUTPUT_WITHHELD` | The workload receives a secret, so sbx records none of its output. |
 
 Test passwords, generated values and secrets are replaced with `[redacted]`, even
-when one is split between two chunks. Docker and Podman stream as output arrives.
+when one is split between two chunks. Docker, Podman and Apple's `container` stream as output arrives.
 Kubernetes and plug-in engines are read every two seconds once the run is ready,
 at most 60 lines at a time, with both streams as `combined`.
 
@@ -1693,17 +1701,17 @@ An engine runs the workloads of a run. `runtime` is bound to one container
 engine for each run, and `processes` to the native engine beside it. The same
 overlay runs on each container engine. Only the settings change.
 
-| | `docker` | `podman` | `kubernetes` | `native` |
-| --- | --- | --- | --- | --- |
-| Runs | Containers | Containers | Pods on a local cluster | Host programs |
-| Supported on | Docker Engine 28+ on Linux. Docker Desktop with Engine 28+ on macOS. | Podman 6.2+ on Linux, rootless or rootful | A cluster on this machine. kind is tested. | macOS and Linux |
-| Reached through | A local Unix socket | A local Unix socket | One pinned `kubectl` | Nothing |
-| Set up with | `--docker-socket`, or an instance with `socket` | An instance with `socket` | An instance with `context` and `kubectl` | Nothing. It is the default. |
-| Endpoints | Published by the engine on `127.0.0.1` | Published on `127.0.0.1` and read back | `kubectl port-forward` on `127.0.0.1`, TCP only | The program binds `127.0.0.1` itself |
-| Outbound network | Allowed | Allowed | Denied, where the cluster enforces `NetworkPolicy` | Allowed |
-| Tree mount | Yes | No | No | Not applicable: it runs in the tree |
-| Engine options | [Nine](#engine-options) | The same, without `platform` | `resources` | None |
-| Engine identity | Daemon ID | `podman:rootless:<digest>` or `podman:rootful:<digest>` | Context, `kube-system` UID and server URL | None |
+| | `docker` | `podman` | `apple` | `kubernetes` | `native` |
+| --- | --- | --- | --- | --- | --- |
+| Runs | Containers | Containers | Containers in one virtual machine for each run | Pods on a local cluster | Host programs |
+| Supported on | Docker Engine 28+ on Linux. Docker Desktop with Engine 28+ on macOS. | Podman 6.2+ on Linux, rootless or rootful | Apple's `container` 1.8+ on a Mac with Apple silicon | A cluster on this machine. kind is tested. | macOS and Linux |
+| Reached through | A local Unix socket | A local Unix socket | One pinned `container` program | One pinned `kubectl` | Nothing |
+| Set up with | `--docker-socket`, or an instance with `socket` | An instance with `socket` | An instance with `container` | An instance with `context` and `kubectl` | Nothing. It is the default. |
+| Endpoints | Published by the engine on `127.0.0.1` | Published on `127.0.0.1` and read back | Published on `127.0.0.1` | `kubectl port-forward` on `127.0.0.1`, TCP only | The program binds `127.0.0.1` itself |
+| Outbound network | Allowed | Allowed | Allowed | Denied, where the cluster enforces `NetworkPolicy` | Allowed |
+| Tree mount | Yes | No | No | No | Not applicable: it runs in the tree |
+| Engine options | [Nine](#engine-options) | The same, without `platform` | The same, without `platform` | `resources` | None |
+| Engine identity | Daemon ID | `podman:rootless:<digest>` or `podman:rootful:<digest>` | `apple:<digest>` of the service's data folder | Context, `kube-system` UID and server URL | None |
 
 Rules that hold on every engine:
 
@@ -1816,6 +1824,71 @@ Rootless notes: the service runs as you, and so do the containers. Memory, CPU
 and process limits need cgroup v2 with those controllers delegated to your user.
 A `ulimits` value above your own hard limit fails at start. Ports below 1024
 inside a container are fine, because sbx lets Podman choose the loopback port.
+
+### Apple's container
+
+The `apple` type runs each sandbox in a virtual machine (VM) of its own, with
+[Apple's `container`](https://github.com/apple/container) 1.8 or newer on a Mac
+with Apple silicon. Every container of the run is inside that one VM, in a small
+Docker engine that sbx starts there. Docker Desktop is not needed.
+
+```yaml
+# ~/.config/sbx/config.yaml
+apiVersion: sbx.config/v1alpha1
+providers:
+  vm:
+    type: apple
+    container: /usr/local/bin/container
+bindings:
+  runtime: vm
+```
+
+```sh
+container system start
+sbx trust review --tree "$tree"     # shows the engine image under providers.runtime.isolation
+sbx trust enroll --tree "$tree"
+sbx image pull <engineImage> --tree "$tree"   # once for each release of sbx that names a new one
+sbx image pull <repository>@sha256:<digest> --tree "$tree"
+sbx up --detach --tree "$tree"
+```
+
+`instance.isolation` in the overlay says how the containers of a run share VMs. It
+needs `sandbox/v1alpha2`:
+
+| `instance.isolation` | Meaning |
+| --- | --- |
+| Not set | The engine decides. `apple` uses one VM for the run. |
+| `shared-vm` | One VM for the run. An engine that can't do that is refused with `PROVIDER_CAPABILITY`. |
+| `vm-per-container` | One VM for each container. No built-in engine does this yet, so it is refused with `PROVIDER_CAPABILITY`. |
+
+Setting or changing it needs a new review. `status` and `ls` report the mode in use
+as `isolation`.
+
+- **Program.** `container` is an absolute path and is never searched for. Approval
+  pins it by path and SHA-256, as it does `kubectl`. A changed program stops with
+  `TRUST_PROVIDER` or `ENGINE_CONTAINER`.
+- **Network.** Each run gets an Apple network of its own, so the VM of one run can't
+  reach the VM of another. Outbound traffic is allowed.
+- **Ports.** Apple's `container` publishes on `127.0.0.1` only. The ports are reserved when the
+  VM starts. If a client closes its sending side before the reply arrives, the reply
+  is lost. Browsers and WebSocket clients don't do that.
+- **Memory.** The VM gets the memory limits of its containers added up, plus 512 MB
+  for the engine, and at least 2 GB. A container without a limit counts as 512 MB.
+  The VM never gets more than half of this Mac's memory.
+- **Images** must be for `linux/arm64`. They are copied into the VM at each start, which
+  takes a few seconds for a large image.
+- **`image pull`** uses Apple's own command, so it can use registry logins that you
+  saved with that command. It reports no progress between start and result.
+- **Not available:** `mount`, so also `machine create --files`, volumes that outlive the
+  run, and `platform`.
+- **Sockets.** sbx talks to each VM through a socket below `~/.sbx-vms`, which only
+  you can open. `down` and `gc` remove it with the VM.
+
+> [!IMPORTANT]
+> A VM has its own Linux kernel, so a container does not share one with other
+> sandboxes. The containers of one run share that kernel. The engine inside the VM
+> runs with full rights over the VM. This setup has not had a separate security
+> review, so don't rely on it to contain code that you don't trust.
 
 ### Kubernetes
 
@@ -3068,6 +3141,10 @@ launcher, policy, and engine.
   Docker bridge does not restrict outbound traffic.
 - **Podman.** 6.2 or newer, on Linux only. It has no `mount` capability and no
   `platform` option. Rootless limits need cgroup v2 delegation.
+- **Apple's `container`.** 1.8 or newer, on Apple silicon only, for `linux/arm64`
+  images. It has no `mount` capability, no volumes that outlive a run and no
+  `platform` option. CI can't start its virtual machines, so its real tests run on a
+  developer's Mac. See its [limits](#apples-container).
 - **Kubernetes.** Only kind is tested. `NetworkPolicy` enforcement depends on
   the cluster's network plug-in, and sbx can't see whether it is enforced. Where
   it is enforced, outbound traffic is denied, which differs from Docker. An
@@ -3075,9 +3152,9 @@ launcher, policy, and engine.
   TCP only. A volume is always a 1Gi claim on the default storage class. See the
   [Kubernetes limits](#kubernetes).
 - **Real-engine tests are gated.** `npm test` uses fake engines. The Docker,
-  Podman, Kubernetes, CUE, Jsonnet and Pkl tests run only when you set their
+  Podman, Apple, Kubernetes, CUE, Jsonnet and Pkl tests run only when you set their
   [environment variables](#gated-tests). CI sets them in separate jobs, on
-  Linux only.
+  Linux only, except the Apple ones.
 - **Evaluator memory is not limited.** A frontend evaluator has a time limit and
   an output limit only. The Pkl scan is best effort.
 - **Windows is not supported.** WSL2 is untested.
@@ -3200,7 +3277,7 @@ prints as `{"version": 1, "error": {"code", "message", "location"}}` on stderr.
 | `INVALID_SETTINGS`, `UNSUPPORTED_VERSION` | A file breaks the schema, or an instance's options break its type's schema. |
 | `INVALID_FILE`, `PATH_OUTSIDE_TREE` | The shared repo file is a link. |
 | `SETTING_NOT_FOUND` | `config explain` was given a setting that doesn't exist. |
-| `ENGINE_SOCKET` | A socket path that is not absolute. |
+| `ENGINE_SOCKET` | A socket path that is not absolute, or a folder for engine sockets that others can open. |
 | `ENGINE_SOCKET_REQUIRED` | `doctor`, `providers test`, `image pull` or the machine scan: the bound engine has no location yet. |
 | `NODE_UNSUPPORTED`, `NATIVE_PLATFORM_UNSUPPORTED` | `doctor` prerequisites: Node.js is not 24.x, or the platform is not macOS or Linux. |
 
@@ -3346,6 +3423,7 @@ the `reason` of a state change.
 | `ENGINE_OPTIONS` | The engine refused an engine option at run time. |
 | `ENGINE_EXEC_START` | Docker could not start a command inside a container. A seeder reads it as a missing client program. |
 | `ENGINE_KUBECTL` | `kubectl` is missing, can't run or differs from the pinned program. |
+| `ENGINE_CONTAINER` | Apple's `container` is not set, is missing, can't run or differs from the pinned program. |
 | `IMAGE_NOT_LOCAL` | The engine, or a cluster node, does not hold the image. Get it with the engine's own command, or with [`image pull`](#image-pull) if the plan pins its digest. |
 | `IMAGE_REFERENCE` | `image pull` and `machine create` need `<repository>@sha256:<digest>`. A tag alone is refused. |
 | `IMAGE_PULL_FAILED` | The registry or the engine did not deliver the image. The message says why, when sbx can tell. |
@@ -3509,6 +3587,7 @@ systemd, because Podman runs health checks from systemd timers. The
 | --- | --- | --- | --- |
 | `SBX_TEST_DOCKER=1` | `SBX_TEST_DOCKER_SOCKET`, default `/var/run/docker.sock` | `test/docker.test.mts`, `test/conformance.test.mts`, `test/seed.test.mts`, `test/seeders.test.mts` | Docker Engine 28+, or Docker Desktop with Engine 28+. `busybox:1.37`. For the seeders: `mysql:8.4`, `mariadb:11.8` and `keinos/sqlite3:latest`, or the images named by `SBX_TEST_MYSQL_IMAGE`, `SBX_TEST_MARIADB_IMAGE` and `SBX_TEST_SQLITE_IMAGE`. |
 | `SBX_TEST_PODMAN=1` | `SBX_TEST_PODMAN_SOCKET`, required | `test/conformance.test.mts`, `test/podman.test.mts` | Linux, beside a Podman 6.2+ service. `busybox:1.37`. |
+| `SBX_TEST_APPLE=1` | `SBX_TEST_CONTAINER`, default `/usr/local/bin/container` | `test/apple.test.mts`, `test/conformance.test.mts` | A Mac with Apple silicon and a running `container` 1.8+. `busybox:1.37` and the engine image. CI does not run them. |
 | `SBX_TEST_KUBERNETES=1` | `SBX_TEST_KUBECTL` and `SBX_TEST_KUBE_CONTEXT`, required. `SBX_TEST_KUBECONFIG`, optional. | `test/kubernetes.test.mts`, `test/conformance.test.mts` | A local cluster with `busybox:1.37` on its nodes. |
 | `SBX_TEST_CUE`, `SBX_TEST_JSONNET`, `SBX_TEST_PKL` | Each is the absolute path of that evaluator. | The real-evaluator cases of `test/frontends.test.mts` | CUE v0.18.0, go-jsonnet v0.22.0 or Pkl 0.33.1 are the tested versions. |
 
@@ -3522,6 +3601,8 @@ SBX_TEST_DOCKER=1 SBX_TEST_DOCKER_SOCKET=/var/run/docker.sock \
 
 SBX_TEST_PODMAN=1 SBX_TEST_PODMAN_SOCKET="$XDG_RUNTIME_DIR/podman/podman.sock" \
   node --test test/conformance.test.mts test/podman.test.mts
+
+SBX_TEST_APPLE=1 node --test test/apple.test.mts test/conformance.test.mts
 
 SBX_TEST_KUBERNETES=1 SBX_TEST_KUBECTL=/usr/local/bin/kubectl SBX_TEST_KUBE_CONTEXT=kind-sbx \
   node --test test/kubernetes.test.mts test/conformance.test.mts
@@ -3541,7 +3622,7 @@ written as a function that takes a provider factory. The table under
 [Ports and providers](#ports-and-providers) names each file.
 `test/conformance.test.mts` runs every suite for the built-in providers. The
 runtime suite runs against an in-memory fake engine by default, and against a
-real Docker, Podman or Kubernetes engine with the variables above.
+real Docker, Podman, Apple or Kubernetes engine with the variables above.
 
 The checks of the runtime, source reader, recipe, seeder and evidence ports
 live in `src/conformance/` and ship in the package, so `sbx plugin test` runs
