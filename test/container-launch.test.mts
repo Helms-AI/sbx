@@ -131,6 +131,27 @@ void test('invalid commands and endpoint shapes fail before publication', async 
   assert.ok(!calls.some(([kind]) => kind === 'container'));
 });
 
+void test('with a machine for each container, every request names its machine and the other ones', async () => {
+  const capabilities = ['vm-per-container', 'scoped-volumes'];
+  const storage: Workload['storage'] = [{ kind: 'volume', source: 'data', target: '/data', lifetime: 'run', location }];
+  const { run, engine, calls } = fixture([publication], ['/cache'], capabilities);
+  const launcher = containerLauncher(run, engine, values, undefined, undefined, undefined, undefined, 'vm-per-container');
+  const [api, store] = [app({ networkAliases: ['web'] }), app({ id: 'store', storage })];
+  await launcher.prepare([api, store]);
+  await launcher.start(api);
+  await launcher.start(store);
+  const requests = (kind: string) => calls.filter(([made]) => made === kind).map(([, , request]) => request);
+  const [network] = requests('network');
+  assert.ok(network && 'members' in network);
+  assert.deepEqual([network.isolation, network.members?.length], ['vm-per-container', 2]);
+  const id = 'network-private';
+  assert.deepEqual(requests('volume'), [0, 1, 1].map((machine) => ({ network: { id, machine } })));
+  assert.deepEqual(requests('container').map((request) => request && 'network' in request ? request.network : undefined), [
+    { id, machine: 0, aliases: ['api', 'web'], peers: [{ machine: 1, aliases: ['store'] }] },
+    { id, machine: 1, aliases: ['store'], peers: [{ machine: 0, aliases: ['api', 'web'] }] },
+  ]);
+});
+
 void test('endpoint reconciliation checks host, target, protocol, cardinality and port range', async () => {
   const wrong = [
     { host: '0.0.0.0' },

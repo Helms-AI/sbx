@@ -96,6 +96,8 @@ const treeMount = (mount: TreeBind) => only(mount, ['source', 'target']) && clea
   /^(?:\/[A-Za-z0-9._-]+)+$/.test(mount.target);
 const under = (target: string | undefined, mount: TreeBind) => target === mount.target || String(target).startsWith(mount.target + '/');
 
+const hostEntry = /^[A-Za-z0-9][A-Za-z0-9_.-]*:\d{1,3}(?:\.\d{1,3}){3}$/;
+
 /** The planner and the intent check of one engine that serves the Docker API. */
 export function intentPlanner(dialect: IntentDialect): IntentPlanner {
   const { engine, label, bind = loopback } = dialect;
@@ -230,7 +232,7 @@ export function intentPlanner(dialect: IntentDialect): IntentPlanner {
   }
 
   const hostFields = ['NetworkMode', 'PortBindings', dialect.mountField, 'Memory', 'NanoCpus', 'PidsLimit', 'ShmSize', 'Ulimits',
-    'Tmpfs'];
+    'Tmpfs', ...(dialect.hosts ? ['ExtraHosts'] : [])];
   const bodyFields = ['Image', 'Labels', 'Cmd', 'Entrypoint', 'Env', 'Healthcheck', 'ExposedPorts', 'HostConfig',
     'NetworkingConfig', 'User', 'StopSignal', 'WorkingDir'];
 
@@ -257,6 +259,7 @@ export function intentPlanner(dialect: IntentDialect): IntentPlanner {
       fullId.test(network ?? '') && isDeepStrictEqual(Object.keys(body.NetworkingConfig?.EndpointsConfig ?? {}), [network]) &&
       body.NetworkingConfig.EndpointsConfig[network]?.NetworkID === network &&
       safeMounts(intent) &&
+      (host.ExtraHosts === undefined || (Array.isArray(host.ExtraHosts) && host.ExtraHosts.every((entry) => hostEntry.test(entry)))) &&
       isMap(host.PortBindings) && Object.values(host.PortBindings).every((list) => Array.isArray(list) && list.length === 1 &&
         list[0]?.HostIp === bind && /^\d*$/.test(list[0].HostPort)) &&
       isDeepStrictEqual(Object.keys(body.ExposedPorts ?? {}), Object.keys(host.PortBindings)) &&

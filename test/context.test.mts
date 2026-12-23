@@ -21,10 +21,9 @@ const summary = {
 const request = { spi: '0.2', contract: 'context-provider@1', id: 'r1', op: 'collect', params: { repoRoot: tree } };
 
 await test('a run reports virtual machines only when something of it is in one', () => {
-  const providers = { runtime: { isolation: { mode: 'shared-vm' } } };
-  assert.equal(publicRun({ ...record, providers, resources: [{ kind: 'network' }] }, 1).isolation, 'shared-vm');
-  // The checkout binds an engine with machines, but this run has native programs only.
-  assert.equal('isolation' in publicRun({ ...record, providers, resources: [] }, 1), false);
+  assert.equal(publicRun({ ...record, resources: [{ kind: 'network', intent: { isolation: 'vm-per-container' } }] }, 1).isolation, 'vm-per-container');
+  // A run with native programs only has no network.
+  assert.equal('isolation' in publicRun({ ...record, resources: [] }, 1), false);
   assert.equal('isolation' in publicRun({ ...record, resources: [{ kind: 'network' }] }, 1), false);
 });
 

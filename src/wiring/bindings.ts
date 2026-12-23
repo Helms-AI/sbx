@@ -53,8 +53,8 @@ export interface Evidence extends Candidate {
   provider: EvidenceFactory;
   overridden: Origin[];
 }
-/** For an engine that runs containers in virtual machines: how they share them, and the engine image each one starts from. */
-export interface VirtualMachines { mode: Isolation; engineImage: string }
+/** For an engine that runs containers in virtual machines: how they share them when a plan says nothing, and the engine image each one starts from. */
+export interface VirtualMachines { defaultMode: Isolation; engineImage: string }
 export type Pins = Record<string, { path: string; sha256: string }>;
 export interface RuntimeRecord { instance: string; type: string; version: string | null; options: Options; executables?: Pins; isolation?: VirtualMachines }
 export type Records = Record<Port, RuntimeRecord>;

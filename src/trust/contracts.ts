@@ -39,11 +39,13 @@ export interface Grant { grantId: string; policy: StoredPolicy }
 export interface Initial { tree: Tree; family: Checkout; store: Identity }
 export interface Prepared { tree: Tree; store: Identity; policy: Policy; providers: Providers; reviewId: string }
 interface TrustReport { version: 1; tree: string }
+/** A bound provider as a person reviews it. `isolation` says how this plan's containers share virtual machines. */
+export interface ReviewedProvider extends Omit<RuntimeRecord, 'options' | 'isolation'> { isolation?: { mode: string; engineImage: string } }
 export interface Review extends TrustReport, Pick<Policy, 'family' | 'launcher' | 'linkedRoots' | 'executableDirs' | 'capabilities'> {
   /** Names the checkout family in a signed approval. */
   project: string;
   reviewId: string; grantStore: string; frontend?: Scope;
-  providers: Record<string, Omit<RuntimeRecord, 'options'>>;
+  providers: Record<string, ReviewedProvider>;
 }
 interface Receipt extends TrustReport { grantId: string }
 export interface Enrollment extends Receipt { enrolled: true; /** The app whose signature approved it. */ approvedBy?: { name: string; fingerprint: string } }

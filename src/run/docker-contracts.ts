@@ -36,6 +36,8 @@ export interface IntentDialect {
   safeMount(mount: Attachment): boolean;
   treeBind?: ((mount: TreeBind) => Bind) | undefined;
   mountTarget?: ((mount: Attachment) => string | undefined) | undefined;
+  /** Whether a request may name other machines, as `<name>:<address>`. Never planned, only filled in just before the request is sent. */
+  hosts?: boolean;
 }
 export interface Tuning {
   memory?: string;
@@ -67,7 +69,7 @@ interface WorkloadBody extends SettingsConfig {
   Healthcheck: Health;
   ExposedPorts: Record<string, object>;
   HostConfig: Attachments & Settings['host'] & {
-    NetworkMode: string; PortBindings: Record<string, EndpointBinding[]>;
+    NetworkMode: string; PortBindings: Record<string, EndpointBinding[]>; ExtraHosts?: string[];
   };
   WorkingDir?: string;
   NetworkingConfig: { EndpointsConfig: Record<string, { NetworkID: string; Aliases: string[] }> };

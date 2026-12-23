@@ -121,9 +121,10 @@ runtimeConformance('podman', {
 
 // Needs a Mac with Apple silicon where Apple's container service runs and holds busybox:1.37 and the engine image
 // (src/run/apple/intents.ts). SBX_TEST_CONTAINER is the absolute path of the command.
-runtimeConformance('apple', {
+const openApple = () => engine(runtimeProviders.get('apple').open({ container: process.env['SBX_TEST_CONTAINER'] ?? '/usr/local/bin/container' }));
+const appleOptions = {
   skip: process.env['SBX_TEST_APPLE'] !== '1' && 'set SBX_TEST_APPLE=1 to use Apple\'s container on this Mac',
-  open: () => engine(runtimeProviders.get('apple').open({ container: process.env['SBX_TEST_CONTAINER'] ?? '/usr/local/bin/container' })),
+  open: openApple,
   image: 'busybox:1.37',
   listener: { command: ['httpd', '-f', '-p', '8093'], port: 8093 },
   streams: true, measures: true, pullable,
@@ -134,7 +135,20 @@ runtimeConformance('apple', {
     { platform: 'linux/amd64' }, { virtualization: true }, { ssh: true },
   ],
   timeout: 600_000,
-});
+};
+runtimeConformance('apple', appleOptions);
+// The same checks with a machine for each container. The run network holds two, and the suite's objects are in the first.
+const anyPort = (target: number) => ({ target, protocol: 'tcp', host: '127.0.0.1', port: 'auto' }) as const;
+runtimeConformance('apple with a machine for each container', { ...appleOptions, open: () => {
+  const opened = openApple();
+  const members = [{ endpoints: [1, 2, 3, 4].map(anyPort) }, { endpoints: [] }];
+  const plan: typeof opened.plan = (requests) => opened.plan(requests.map((request) => {
+    if (request.kind === 'network') return { ...request, isolation: 'vm-per-container', members };
+    if (request.kind === 'volume') return { ...request, ...(request.network && { network: { ...request.network, machine: 0 } }) };
+    return { ...request, ...(request.network && { network: { ...request.network, machine: 0, peers: [{ machine: 1, aliases: ['moth'] }] } }) };
+  }));
+  return { ...opened, plan };
+} });
 
 // Needs a local cluster that holds busybox:1.37 on its nodes, such as one made by kind. SBX_TEST_KUBECTL is the
 // absolute path of kubectl, SBX_TEST_KUBE_CONTEXT the context, and SBX_TEST_KUBECONFIG an optional kubeconfig.

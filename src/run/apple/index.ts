@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
 import { rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import type { Created, Expected, Image, Marks, Observation, Publication, ResourceKind } from '../docker-contracts.ts';
 import { RunError } from '../errors.ts';
 import { field } from '../field.ts';
@@ -9,8 +8,8 @@ import type { PullTarget } from '../pull-stream.ts';
 import { at, inspectOne, openCommand, unexpected } from './command.ts';
 import type { AppleApi, AppleIntent, Limits, NetworkIntent, Settings, VolumeIntent, WorkloadIntent } from './contracts.ts';
 import { archiveId, loadArchive } from './images.ts';
-import { checkIntent, engineImage, formatImage, isMachine, machineName, parseId, parseImage, planIntent, resolved } from './intents.ts';
-import { connect, folderOf, marksOf, removeMachine, sameMarks, startMachine, type Machine } from './machine.ts';
+import { checkIntent, engineImage, formatImage, isNetwork, machineName, networkOf, parseId, parseImage, planIntent, resolved } from './intents.ts';
+import { connect, listMachines, marksOf, removeMachines, sameMarks, startMachines, type Machine } from './machine.ts';
 
 export { appleEngineOptions } from './intents.ts';
 
@@ -18,7 +17,7 @@ export { appleEngineOptions } from './intents.ts';
 export const appleFloor = Object.freeze<[number, number]>([1, 8]);
 
 export const appleCapabilities = Object.freeze(['containers', 'networks', 'volumes', 'scoped-volumes', 'images', 'publish', 'exec', 'state',
-  'logs', 'find', 'shared-vm']);
+  'logs', 'find', 'shared-vm', 'vm-per-container']);
 export const appleSettings = Object.freeze({
   type: 'object', additionalProperties: false, properties: { container: { type: 'string', pattern: '^/[^\\u0000]*$' } },
 });
@@ -28,8 +27,9 @@ const refused = (error: unknown) => (error instanceof Error ? Object.assign(erro
 const gone = (error: unknown) => error instanceof RunError && error.code === 'ENGINE_UNAVAILABLE';
 
 /**
- * Apple's `container` as a runtime. The run network is an Apple network and one virtual machine with the same
- * name and marks. Volumes and workloads live in the Docker engine inside that machine, so their IDs name it.
+ * Apple's `container` as a runtime. The run network is an Apple network and its virtual machines, all with the same
+ * marks: one for the run, or one for each workload. Volumes and workloads live in the Docker engine inside a
+ * machine, so their IDs name it.
  * `pin` is the program that the grant or the journal recorded.
  */
 export function appleBackend(options: Settings = {}, pin?: Pin, limits: Limits = {}): AppleApi {
@@ -47,21 +47,21 @@ export function appleBackend(options: Settings = {}, pin?: Pin, limits: Limits =
   }
 
   async function network(id: string): Promise<Observation | null> {
-    if (!isMachine(id)) throw mismatch('An exact recorded network name is required.');
-    return networkOf(await inspectOne(command, ['network', 'inspect', id]));
+    if (!isNetwork(id)) throw mismatch('An exact recorded network name is required.');
+    return observation(await inspectOne(command, ['network', 'inspect', id]));
   }
-  function networkOf(found: unknown): Observation | null {
+  function observation(found: unknown): Observation | null {
     if (found === null) return null;
     const [id, stamp] = [field(found, 'id'), at(found, 'configuration', 'creationDate')];
     if (typeof id !== 'string' || typeof stamp !== 'string' || !stamp) throw unexpected();
     return { id, stamp, labels: marksOf(found) };
   }
 
-  // The machine of a run network, or null when either is gone. A machine that has stopped took its objects with it.
+  // A machine, or null when it or its run network is gone. A machine that has stopped took its objects with it.
   async function reach(name: string): Promise<Machine | null> {
     const kept = machines.get(name);
     if (kept) return kept;
-    const owner = await network(name);
+    const owner = await network(networkOf(name));
     const opened = owner && await connect(command, name, owner.labels, limits);
     if (opened) machines.set(name, opened);
     return opened;
@@ -83,7 +83,7 @@ export function appleBackend(options: Settings = {}, pin?: Pin, limits: Limits =
   // A change is sent once.
   async function tell<T>(name: string, change: (machine: Machine) => Promise<T>): Promise<T> {
     const machine = await reach(name);
-    if (!machine) throw refused(mismatch('The virtual machine of the run is gone.'));
+    if (!machine) throw refused(mismatch('The virtual machine is gone.'));
     try {
       return await change(machine);
     } catch (error) {
@@ -129,11 +129,11 @@ export function appleBackend(options: Settings = {}, pin?: Pin, limits: Limits =
     engineHeld = true;
   }
 
-  async function load(name: string, machine: Machine, image: string): Promise<string> {
+  async function load(machine: Machine, image: string): Promise<string> {
     const { name: reference, digest } = parseImage(image);
     const loaded = machine.images.get(digest);
     if (loaded) return loaded;
-    const archive = join(folderOf(name, limits.home), 'image.tar');
+    const archive = machine.socket + '.tar';
     try {
       await command.change(['image', 'save', '--platform', 'linux/arm64', '--output', archive, reference],
         'The image could not be read from Apple\'s store.', { timeoutMs: 300_000 });
@@ -152,29 +152,30 @@ export function appleBackend(options: Settings = {}, pin?: Pin, limits: Limits =
     await requireEngineImage().catch((error: unknown) => { throw refused(error); });
     const failed = await command.attempt(['network', 'create', ...Object.entries(labels).flatMap(([key, value]) => ['--label', `${key}=${value}`]), name]);
     if (failed) throw Object.assign(new RunError('ENGINE_OPERATION', 'Apple\'s container could not create the run network.'), { refused: failed === 'exists' });
-    const machine = await startMachine(command, name, intent, limits);
-    machines.set(name, machine);
-    // The private network that the workloads share inside the machine.
-    const [inner] = await machine.engine.plan([{ kind: 'network', name: intent.name, marks: labels }]);
-    if (!inner) throw unexpected();
-    await machine.engine.create(inner);
+    for (const [machine, opened] of await startMachines(command, name, intent, limits)) {
+      machines.set(machine, opened);
+      // The private network that the workloads share inside the machine.
+      const [inner] = await opened.engine.plan([{ kind: 'network', name: intent.name, marks: labels }]);
+      if (!inner) throw unexpected();
+      await opened.engine.create(inner);
+    }
     const made = await network(name);
     if (!made?.stamp) throw unexpected();
     return { id: made.id, stamp: made.stamp };
   }
 
-  const createVolume = ({ network: name, request }: VolumeIntent): Promise<Created> => tell(name, async ({ engine }) => {
+  const createVolume = ({ machine: name, request }: VolumeIntent): Promise<Created> => tell(name, async ({ engine }) => {
     const { id, stamp } = await engine.create(request);
     return { id: `${name}/${id}`, ...(stamp !== undefined && { stamp }) };
   });
 
-  const createWorkload = ({ network: name, image, request }: WorkloadIntent): Promise<Created> => tell(name, async (machine) => {
+  const createWorkload = ({ machine: name, image, request, peers }: WorkloadIntent): Promise<Created> => tell(name, async (machine) => {
     if (request.kind !== 'workload') throw unexpected();
-    const owner = await network(name);
+    const owner = await network(networkOf(name));
     const [inner] = owner ? await machine.engine.find('network', owner.labels) : [];
     if (!inner) throw refused(mismatch('The network inside the virtual machine is gone.'));
     // Until the engine is asked for the container, nothing was created that the journal must remember.
-    const loaded = await load(name, machine, image).catch((error: unknown) => { throw refused(error); });
+    const loaded = await load(machine, image).catch((error: unknown) => { throw refused(error); });
     const holders = held.get(name) ?? new Map<string, string[]>();
     const taken = new Set([...holders.values()].flat());
     const ports = new Map<string, number>();
@@ -184,7 +185,12 @@ export function appleBackend(options: Settings = {}, pin?: Pin, limits: Limits =
       taken.add(free);
       ports.set(key, Number.parseInt(free, 10));
     }
-    const { id } = await machine.engine.create(resolved(request, { network: inner.id, image: loaded, ports }));
+    const hosts = (await Promise.all(peers.map(async ({ machine: peer, aliases }) => {
+      const address = (await reach(peer).catch((error: unknown) => { throw refused(error); }))?.address;
+      if (!address) throw refused(mismatch('The virtual machine of another container is gone.'));
+      return aliases.map((alias) => `${alias}:${address}`);
+    }))).flat();
+    const { id } = await machine.engine.create(resolved(request, { network: inner.id, image: loaded, ports, hosts }));
     held.set(name, holders.set(id, [...ports].map(([key, port]) => port + key.slice(key.indexOf('/')))));
     return { id: `${name}/${id}` };
   });
@@ -200,10 +206,10 @@ export function appleBackend(options: Settings = {}, pin?: Pin, limits: Limits =
     const actual = await network(id);
     if (!actual) return;
     if (expected.id !== id || actual.stamp !== expected.stamp || !sameMarks(actual.labels, expected.labels)) throw mismatch();
-    drop(id);
-    held.delete(id);
+    for (const name of [...machines.keys()].filter((item) => networkOf(item) === id)) drop(name);
+    for (const name of [...held.keys()].filter((item) => networkOf(item) === id)) held.delete(name);
     // Never through the engine inside, so a machine that is broken or half started goes too.
-    await removeMachine(command, id, actual.labels, limits);
+    await removeMachines(command, id, actual.labels, limits);
     const failed = await command.attempt(['network', 'delete', id]);
     if (failed && await network(id)) throw new RunError('ENGINE_OPERATION', 'The run network could not be removed.');
   }
@@ -263,12 +269,13 @@ export function appleBackend(options: Settings = {}, pin?: Pin, limits: Limits =
       if (!Object.keys(labels).length) throw unexpected();
       const listed = await command.read(['network', 'ls', '--format', 'json']);
       if (!Array.isArray(listed)) throw unexpected();
-      const networks = listed.map(networkOf).filter((item): item is Observation => item !== null && isMachine(item.id));
+      const networks = listed.map(observation).filter((item): item is Observation => item !== null && isNetwork(item.id));
       if (kind === 'network') return networks.filter((item) => sameMarks(item.labels, labels));
-      // Every object of a run is in the machine of that run. Another run's machine need not answer.
+      // Every object of a run is in a machine of that run. Another run's machines need not answer.
       const run = labels['io.sandbox.run'];
-      const found = await Promise.all(networks.filter((item) => run === undefined || item.labels['io.sandbox.run'] === run)
-        .map(async ({ id }) => (await ask(id, ({ engine }) => engine.find(kind, labels)) ?? []).map((item) => outer(id, item))));
+      const own = networks.filter((item) => run === undefined || item.labels['io.sandbox.run'] === run).map(({ id }) => id);
+      const found = await Promise.all((own.length ? await listMachines(command, own) : [])
+        .map(async ({ name: id }) => (await ask(id, ({ engine }) => engine.find(kind, labels)) ?? []).map((item) => outer(id, item))));
       return found.flat();
     },
     async start(id, expected) {

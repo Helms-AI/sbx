@@ -48,6 +48,20 @@ function checkVolumeBindings(mounts: readonly VolumeBinding[]): void {
   }
 }
 
+// A volume lives in one virtual machine, so containers in machines of their own have none in common.
+function checkSeparateVolumes(containers: Capabilities['containers']): void {
+  const owners = new Map<string, string>();
+  for (const { id, storage } of containers) {
+    for (const { source, location } of storage) {
+      const owner = owners.get(source) ?? id;
+      if (owner !== id) {
+        fail('INVALID_ATTACHMENT', `"${owner}" and "${id}" share the volume "${source}", which containers in virtual machines of their own cannot. Use \`isolation: shared-vm\`.`, location);
+      }
+      owners.set(source, id);
+    }
+  }
+}
+
 // Builds the capability scopes from the plan walk, so a scope cannot name a part the walk does not visit.
 function capabilities(plan: Compiled): Capabilities {
   const scopes: Capabilities = {
@@ -82,6 +96,7 @@ function capabilities(plan: Compiled): Capabilities {
   });
   if (scopes.containers.length) scopes.network = { kind: 'private', lifetime: 'run', ...(plan.instance.isolation && { isolation: plan.instance.isolation }) };
   checkVolumeBindings(scopes.containers.flatMap(({ storage }) => storage));
+  if (plan.instance.isolation === 'vm-per-container') checkSeparateVolumes(scopes.containers);
   return scopes;
 }
 
