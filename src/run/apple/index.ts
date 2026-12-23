@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { rm } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import type { Created, Expected, Image, Marks, Observation, Publication, ResourceKind } from '../docker-contracts.ts';
 import { RunError } from '../errors.ts';
 import { field } from '../field.ts';
@@ -152,8 +153,9 @@ export function appleBackend(options: Settings = {}, pin?: Pin, limits: Limits =
     await requireEngineImage().catch((error: unknown) => { throw refused(error); });
     const failed = await command.attempt(['network', 'create', ...Object.entries(labels).flatMap(([key, value]) => ['--label', `${key}=${value}`]), name]);
     if (failed) throw Object.assign(new RunError('ENGINE_OPERATION', 'Apple\'s container could not create the run network.'), { refused: failed === 'exists' });
-    for (const [machine, opened] of await startMachines(command, name, intent, limits)) {
-      machines.set(machine, opened);
+    const started = await startMachines(command, name, intent, limits);
+    for (const [machine, opened] of started) machines.set(machine, opened);
+    for (const opened of started.values()) {
       // The private network that the workloads share inside the machine.
       const [inner] = await opened.engine.plan([{ kind: 'network', name: intent.name, marks: labels }]);
       if (!inner) throw unexpected();
@@ -209,9 +211,13 @@ export function appleBackend(options: Settings = {}, pin?: Pin, limits: Limits =
     for (const name of [...machines.keys()].filter((item) => networkOf(item) === id)) drop(name);
     for (const name of [...held.keys()].filter((item) => networkOf(item) === id)) held.delete(name);
     // Never through the engine inside, so a machine that is broken or half started goes too.
-    await removeMachines(command, id, actual.labels, limits);
-    const failed = await command.attempt(['network', 'delete', id]);
-    if (failed && await network(id)) throw new RunError('ENGINE_OPERATION', 'The run network could not be removed.');
+    // A machine that was starting when sbx ended can appear after the others were listed. It keeps the network in use.
+    for (let tries = 3; ; tries--) {
+      await removeMachines(command, id, actual.labels, limits);
+      if (!await command.attempt(['network', 'delete', id]) || !await network(id)) return;
+      if (tries === 1) throw new RunError('ENGINE_OPERATION', 'The run network could not be removed.');
+      await delay(300);
+    }
   }
 
   return {

@@ -218,7 +218,11 @@ export async function launchContainers(plan: Plan, run: Run, engine: Engine): Pr
   }
   workloads.forEach(add);
   if (plan.instance.listeners.length) unsupported('Listeners require a gateway supervisor.', plan.instance.listeners[0]?.location);
-  const executor = containerLauncher(run, engine, runtimeValues(plan, workloads, new Map()));
+  const isolation = plan.capabilities.network?.isolation;
+  if (isolation && !supports(engine, isolation)) {
+    throw new RunError('PROVIDER_CAPABILITY', `The ${engine.type} engine cannot provide "${isolation}", which this plan asks for.`);
+  }
+  const executor = containerLauncher(run, engine, runtimeValues(plan, workloads, new Map()), undefined, undefined, undefined, undefined, isolation);
   await executor.prepare(ordered);
   const publications = [];
   for (const workload of ordered) {

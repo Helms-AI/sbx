@@ -29,14 +29,22 @@ const firstPort = 64_000;
 // engine would accept a limit and not keep it, so the machine ends instead. `exec` makes the engine the first
 // process: when it ends, the machine ends.
 //
-// The machine of a single container also passes on what arrives from the run network to that container, on every port
-// but the published ones. Its engine has room for one private network, so the address of the container is known.
+// The machine of a single container also passes on what the other machines of the run send to that container, on every
+// port but the published ones. This Mac is the gateway of the run network, and it gets the published ports only. The
+// engine has room for one private network, so the address of the container is known.
 const containerAddress = '172.30.0.2';
-const passOn = `for p in tcp udp; do
-  iptables -t nat -A PREROUTING -i eth0 -p $p ! --dport ${firstPort}:${firstPort + 511} -j DNAT --to-destination ${containerAddress}
+const passOn = `mac=$(ip route | awk '$1 == "default" { print $3; exit }')
+run=$(ip route | awk '$1 ~ "/" && / dev eth0 / { print $1; exit }')
+[ -n "$mac" ] && [ -n "$run" ]
+iptables -t nat -N RUN
+iptables -t nat -A RUN -s $mac -j RETURN
+for p in tcp udp; do
+  iptables -t nat -A RUN -p $p ! --dport ${firstPort}:${firstPort + 511} -j DNAT --to-destination ${containerAddress}
 done
+iptables -t nat -A PREROUTING -i eth0 -s $run -j RUN
 iptables -N DOCKER-USER
-iptables -A DOCKER-USER -i eth0 -d ${containerAddress} -j ACCEPT
+iptables -A DOCKER-USER -i eth0 -s $mac -j RETURN
+iptables -A DOCKER-USER -i eth0 -s $run -d ${containerAddress} -j ACCEPT
 `;
 const bootScript = (isolation: Isolation) => `set -e
 mount -o remount,rw /proc/sys

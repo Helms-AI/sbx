@@ -210,11 +210,40 @@ void test('machines for single containers are small, and together never take mor
   await assert.rejects(sizes([{ endpoints: [] }, { endpoints: [], engineOptions: { memory: '8000g' } }]), { code: 'ENGINE_REQUEST', message: /half of this Mac/ });
 });
 
+void test('a machine that appears while a run network is removed goes too', async (t) => {
+  const f = await appleService(t);
+  const engine = f.open();
+  const network = await make(engine, apart([{ endpoints: [] }, { endpoints: [] }]));
+  await f.update((state) => {
+    const name = network.id + '-1';
+    state.late = { [name]: required(state.machines[name]) };
+    Reflect.deleteProperty(state.machines, name);
+  });
+  await engine.remove('network', network.id, network);
+  const { networks, machines } = await f.read();
+  assert.deepEqual([networks, machines, await readdir(f.home)], [{}, {}, []]);
+});
+
+void test('a machine that cannot get its first ports starts on others, and a list that is no list is refused', async (t) => {
+  const f = await appleService(t);
+  await f.update({ busyPorts: 1 });
+  const network = await make(f.open(), apart([{ endpoints: [endpoint(80), endpoint(53, 'udp')] }]));
+  assert.equal((await f.read()).machines[network.id + '-0']?.ports.length, 4);
+  await f.update({ replies: { ls: {} } });
+  await assert.rejects(f.open().find('container', network.labels), code('ENGINE_RESPONSE'));
+  await assert.rejects(f.open().remove('network', network.id, network), code('ENGINE_RESPONSE'));
+  // An address that is not one leaves the others without a way to call it.
+  await f.update((state) => { state.replies = { inspect: [{ status: { state: 'running', networks: [{ ipv4Address: 'x' }] },
+    configuration: { labels: network.labels, publishedPorts: [] } }] }; });
+  await assert.rejects(make(f.open(), lamp(network.id, { endpoints: [], network: { id: network.id, machine: 0, aliases: [], peers: [{ machine: 1, aliases: ['moth'] }] } })),
+    code('OWNERSHIP_MISMATCH'));
+});
+
 void test('when one of several machines fails, the others are found and removed', async (t) => {
   const f = await appleService(t);
   await f.guests[1].close();
   const request = apart([{ endpoints: [] }, { endpoints: [] }]);
-  await assert.rejects(make(f.open({ bootMs: 1_500 }), request), (error: unknown) => error instanceof Error && !('refused' in error && error.refused));
+  await assert.rejects(make(f.open({ bootMs: 6_000 }), request), (error: unknown) => error instanceof Error && !('refused' in error && error.refused));
   const engine = f.open();
   const [left] = await engine.find('network', request.marks);
   assert.ok(left);
@@ -813,6 +842,13 @@ void test('containers in machines of their own call each other by name, and anot
   // The same probe reaches the neighbour in this sandbox, so silence from the other sandbox means something.
   assert.match((await Promise.all(first.addresses.map(probe))).join(''), /open 5432/);
   for (const address of second.addresses) assert.equal(await probe(address), 'done\n');
+  // A program on this Mac reaches published ports and nothing else. `nc` belongs to macOS, which lets it use the local network.
+  const fromMac = async (address: string, port: number) => {
+    const child = spawn('/usr/bin/nc', ['-z', '-G', '3', address, String(port)], { stdio: 'ignore' });
+    await once(child, 'close');
+    return child.exitCode === 0;
+  };
+  for (const address of first.addresses) assert.deepEqual([await fromMac(address, 64000), await fromMac(address, 5432)], [true, false]);
   for (const { id } of [first, second]) {
     const down = await p.cli('down', id);
     assert.equal(down.code, 0, down.err);

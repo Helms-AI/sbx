@@ -43,6 +43,7 @@ function app(changes: Partial<Workload> = {}): Workload {
     ...changes,
   };
 }
+const required = <T,>(value: T | null | undefined): T => { assert.ok(value); return value; };
 const unexpected = (): never => assert.fail('unexpected runtime operation');
 const values: Values = {
   value: unexpected,
@@ -257,6 +258,14 @@ void test('compatibility launcher visits shared dependencies once and rejects un
     calls.filter(([k]) => k === 'container').map(([, name]) => name),
     ['db', 'api'],
   );
+  // The mode of the plan is kept, and an engine without it is refused before it is asked for anything.
+  required(plan.capabilities.network).isolation = 'vm-per-container';
+  const made = calls.length;
+  await assert.rejects(launchContainers(plan, run, engine), { code: 'PROVIDER_CAPABILITY' });
+  assert.equal(calls.length, made);
+  engine.capabilities = () => ['vm-per-container'];
+  await launchContainers(plan, run, engine);
+  assert.deepEqual(calls.slice(made).map(([kind, , request]) => [kind, request && 'isolation' in request]), [['network', true], ['container', false], ['container', false]]);
   const api = plan.workloads.find((row) => row.id === 'api');
   assert.ok(api);
   const edge = api.dependencies[0];

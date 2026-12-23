@@ -3,7 +3,7 @@
 // inside a machine is a Docker API that the test serves itself: `run` links the published socket to it. The machine of one
 // container, whose name ends in `-<n>`, gets the engine at `<engine>-<n>`.
 // Faults a test can set: `service: 'stopped'`, `busyPorts: <n>` fails that many runs, `deadEngine: true` never links the
-// socket, `replies` answers a command with another value, `denies` makes commands fail, `tamper: true` saves another image than the one asked for, `failRun: true` makes a machine and then fails.
+// socket, `replies` answers a command with another value, `denies` makes commands fail, `late` adds machines after the next list, `tamper: true` saves another image than the one asked for, `failRun: true` makes a machine and then fails.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, rmdirSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -16,7 +16,7 @@ export interface State {
   images: Record<string, { index: string; arm64?: string }>;
   engine: string; version: string; service: string; appRoot: string;
   busyPorts?: number; pullFails?: string; wide?: boolean; deadEngine?: boolean; tamper?: boolean; failRun?: boolean; garbage?: boolean;
-  replies?: Record<string, unknown>; denies?: string[];
+  late?: Record<string, Machine>; replies?: Record<string, unknown>; denies?: string[];
 }
 const file = 'STATE_FILE';
 // Machines start side by side, and each command reads and writes the whole file.
@@ -95,6 +95,7 @@ if (state.replies && Object.hasOwn(state.replies, verb ?? '')) {
   if (!state.deadEngine) symlinkSync(state.engine + (/-\d+$/.exec(name)?.[0] ?? ''), socket);
 } else if (verb === 'ls') {
   print(Object.keys(state.machines).map(machine));
+  if (state.late) { Object.assign(state.machines, state.late); delete state.late; save(); }
 } else if (verb === 'inspect') {
   if (!state.machines[last]) fail('container not found: ' + last);
   print([machine(last)]);

@@ -1868,6 +1868,7 @@ With `vm-per-container`:
 
 - **Containers call each other by name**, as they do in one VM, whichever starts first.
   They reach every port of each other, except 64000 to 64511, which sbx uses.
+  Programs on this Mac reach only the endpoints of the plan.
 - **Containers can't share a volume.** Such a plan is refused with `INVALID_ATTACHMENT`.
 - **It takes more memory and time.** Each VM has its own engine and its own copy of the
   image. All VMs start before the first container does, four at a time. A run has
