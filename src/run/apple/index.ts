@@ -36,6 +36,8 @@ export function appleBackend(options: Settings = {}, pin?: Pin, limits: Limits =
   const command = openCommand(options, pin, limits);
   const { platform = `${process.platform}/${process.arch}` } = limits;
   const machines = new Map<string, Machine>();
+  // The ports inside each machine that a container holds, by machine and container. It outlives a connection.
+  const held = new Map<string, Map<string, string[]>>();
   let identity: string | undefined;
   let engineHeld = false;
 
@@ -173,7 +175,8 @@ export function appleBackend(options: Settings = {}, pin?: Pin, limits: Limits =
     if (!inner) throw refused(mismatch('The network inside the virtual machine is gone.'));
     // Until the engine is asked for the container, nothing was created that the journal must remember.
     const loaded = await load(name, machine, image).catch((error: unknown) => { throw refused(error); });
-    const taken = new Set([...machine.held.values()].flat());
+    const holders = held.get(name) ?? new Map<string, string[]>();
+    const taken = new Set([...holders.values()].flat());
     const ports = new Map<string, number>();
     for (const key of Object.keys(request.body.HostConfig.PortBindings)) {
       const free = [...machine.published.keys()].find((item) => !taken.has(item) && item.endsWith(key.slice(key.indexOf('/'))));
@@ -182,7 +185,7 @@ export function appleBackend(options: Settings = {}, pin?: Pin, limits: Limits =
       ports.set(key, Number.parseInt(free, 10));
     }
     const { id } = await machine.engine.create(resolved(request, { network: inner.id, image: loaded, ports }));
-    machine.held.set(id, [...ports].map(([key, port]) => port + key.slice(key.indexOf('/'))));
+    held.set(name, holders.set(id, [...ports].map(([key, port]) => port + key.slice(key.indexOf('/')))));
     return { id: `${name}/${id}` };
   });
 
@@ -190,16 +193,15 @@ export function appleBackend(options: Settings = {}, pin?: Pin, limits: Limits =
     if (kind !== 'network') {
       const { machine: name, inner } = parseId(kind, id);
       if (expected.id !== id) throw mismatch();
-      await ask(name, async (machine) => {
-        await machine.engine.remove(kind, inner, { ...expected, id: inner });
-        machine.held.delete(inner);
-      });
+      await ask(name, ({ engine }) => engine.remove(kind, inner, { ...expected, id: inner }));
+      held.get(name)?.delete(inner);
       return;
     }
     const actual = await network(id);
     if (!actual) return;
     if (expected.id !== id || actual.stamp !== expected.stamp || !sameMarks(actual.labels, expected.labels)) throw mismatch();
     drop(id);
+    held.delete(id);
     // Never through the engine inside, so a machine that is broken or half started goes too.
     await removeMachine(command, id, actual.labels, limits);
     const failed = await command.attempt(['network', 'delete', id]);

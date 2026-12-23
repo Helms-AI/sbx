@@ -39,8 +39,6 @@ export interface Machine {
   socket: string;
   /** The loopback port of this Mac for each port the machine publishes, by `<port>/<protocol>`. */
   published: ReadonlyMap<string, number>;
-  /** The ports inside the machine that a container of this process holds, by container. */
-  held: Map<string, string[]>;
   /** What the engine calls each image that was loaded, by variant digest. */
   images: Map<string, string>;
 }
@@ -127,7 +125,7 @@ export async function connect(command: Command, name: string, marks: Marks, { ho
   const found = await look(command, name, marks);
   if (!found?.running) return null;
   const socket = join(folderOf(name, home), 's');
-  return { engine: open(socket), socket, published: found.published, held: new Map(), images: new Map() };
+  return { engine: open(socket), socket, published: found.published, images: new Map() };
 }
 
 /** Removes the machine with these marks and its folder. No machine is not an error. */

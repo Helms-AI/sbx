@@ -130,6 +130,20 @@ void test('workloads get reserved ports, reuse them after a removal, and are ref
   await assert.rejects(engine.start(third.id, third), code('ENGINE_PUBLICATION'));
 });
 
+void test('a port stays with its container when the connection to the machine is replaced', async (t) => {
+  const f = await appleService(t);
+  const engine = f.open();
+  const network = await make(engine, networkRequest([{ endpoints: [endpoint(8093)] }]));
+  const first = await make(engine, lamp(network.id));
+  const [held] = await engine.start(first.id, first);
+  f.docker.drop();
+  assert.equal((await engine.inspect('container', first.id))?.running, true);
+  const second = await make(engine, lamp(network.id));
+  const [given] = await engine.start(second.id, second);
+  assert.ok(held && given);
+  assert.notEqual(given.port, held.port);
+});
+
 void test('a taken port starts the machine again, and other failures do not', async (t) => {
   const f = await appleService(t);
   await f.update({ busyPorts: 2 });

@@ -16,6 +16,7 @@ interface Snapshot {
 }
 
 interface RunRecord extends Snapshot {
+  readonly resources?: readonly { readonly kind: string }[];
   readonly providers?: { readonly runtime?: { readonly isolation?: { readonly mode: string } } };
   readonly summary?: object;
 }
@@ -51,7 +52,8 @@ function fresh(summary: object | undefined, now: number): boolean {
 
 export function publicRun(record: RunRecord, now: number): PublicRun {
   const { id, generation, revision, status, tree, createdAt, expiresAt, summary } = record;
-  const isolation = record.providers?.runtime?.isolation?.mode;
+  // The journal names the bound engine even when the run has native programs only.
+  const isolation = record.resources?.length ? record.providers?.runtime?.isolation?.mode : undefined;
   const identity = { id, generation, revision, tree, createdAt, expiresAt, ...(isolation && { isolation }) };
   const result = { ...summary, ...identity, status };
   if ((status === 'ready' || status === 'degraded') &&
