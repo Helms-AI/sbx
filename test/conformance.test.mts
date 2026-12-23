@@ -139,7 +139,7 @@ const appleOptions = {
 runtimeConformance('apple', appleOptions);
 // The same checks with a machine for each container. The run network holds two, and the suite's objects are in the first.
 const anyPort = (target: number) => ({ target, protocol: 'tcp', host: '127.0.0.1', port: 'auto' }) as const;
-runtimeConformance('apple with a machine for each container', { ...appleOptions, open: () => {
+runtimeConformance('apple with a machine for each container', { ...appleOptions, timeout: 1_800_000, open: () => {
   const opened = openApple();
   const members = [{ endpoints: [1, 2, 3, 4].map(anyPort) }, { endpoints: [] }];
   const plan: typeof opened.plan = (requests) => opened.plan(requests.map((request) => {

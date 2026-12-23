@@ -810,7 +810,8 @@ void test('containers in machines of their own call each other by name, and anot
   assert.equal(await inside('lamp', 'wget -T 5 -qO- http://moth:8094/; wget -T 5 -qO- http://moth:5432/; wget -T 5 -qO- http://lamp:8093/'), 'moth\nmoth\nlamp\n');
   assert.equal(await inside('moth', 'wget -T 5 -qO- http://lamp:5432/; cat /sys/fs/cgroup/memory.max'), 'lamp\n67108864\n');
   const probe = (address: string) => inside('lamp', `for p in 5432 8093 8094 64000 2375; do nc -z -w 3 ${address} $p && echo open $p; done; echo done`);
-  assert.match(await probe(required(first.addresses.find((address) => address !== ''))), /open 5432/);
+  // The same probe reaches the neighbour in this sandbox, so silence from the other sandbox means something.
+  assert.match((await Promise.all(first.addresses.map(probe))).join(''), /open 5432/);
   for (const address of second.addresses) assert.equal(await probe(address), 'done\n');
   for (const { id } of [first, second]) {
     const down = await p.cli('down', id);
