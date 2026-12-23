@@ -23,7 +23,6 @@ jobs:
     runs-on: ubuntu-latest
     env:
       VERSION: ${{ inputs.version }}
-      GH_TOKEN: ${{ github.token }}
     permissions:
       contents: read
       id-token: write
@@ -41,6 +40,8 @@ jobs:
           test "$GITHUB_REF" = refs/heads/main
       - name: Check that the release is new
         if: inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           tags="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$VERSION" --jq '.[].ref')"
           if grep -qxF "refs/tags/v$VERSION" <<<"$tags"; then echo "v$VERSION exists"; exit 1; fi

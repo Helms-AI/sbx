@@ -15,8 +15,24 @@ permissions:
 concurrency: release
 
 jobs:
+  # The job below cannot read the environment's public key, so the owner compares it before approving.
+  show:
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          BOX: ${{ inputs.box }}
+        run: |
+          {
+            echo 'Approve only if this command prints the same key:'
+            echo '`gh api repos/'"$GITHUB_REPOSITORY"'/environments/release/secrets/public-key --jq .key`'
+            echo
+            echo "\`$BOX\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
   make:
-    runs-on: ubuntu-latest
+    needs: show
+    # The pinned packages are built for the Python of this image.
+    runs-on: ubuntu-24.04
     environment: release
     steps:
       - name: Refuse to replace a key
@@ -33,6 +49,7 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install --quiet --only-binary :all: --require-hashes -r "$RUNNER_TEMP/requirements.txt"
       - name: Make and seal the key
+        shell: bash
         env:
           BOX: ${{ inputs.box }}
         run: |

@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
-import { signCommand } from '../scripts/sign-release.mts';
+import { oldestNode, signCommand } from '../scripts/sign-release.mts';
 import { publicKeyOf, releaseKeys, verifyCommand, verifyRelease } from '../scripts/verify-release.mts';
 import { verifyEd25519Signature } from '../scripts/ensure-sbx.mts';
 import { json, objectField } from './json.mts';
@@ -50,6 +50,11 @@ void test('a signed release verifies offline, and names every file', async (t) =
     r.publicKey.export({ format: 'der', type: 'spki' }).toString('base64'), tarball);
   assert.equal(await verifyCommand({ args: [r.directory, version, r.key], ...r.io }), 0);
   assert.match(r.out.at(-1) ?? '', /4 files/);
+});
+
+void test('the oldest Node.js comes from the package, and an unclear range is refused', () => {
+  assert.equal(oldestNode('26.x'), '26.0.0');
+  assert.throws(() => oldestNode('>=24 <27'), /names no oldest version/);
 });
 
 void test('a field that a later release adds is ignored', async (t) => {

@@ -1,6 +1,7 @@
 import { createPrivateKey, createPublicKey, sign, type KeyObject } from 'node:crypto';
 import { lstat, readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import packageManifest from '../package.json' with { type: 'json' };
 import {
   keyIdOf, manifestName, publicKeyOf, releaseKeys, sha256, signatureName, verifyRelease, versionPattern,
   type ReleaseCommand, type ReleaseExit, type ReleaseFile, type ReleaseManifest,
@@ -20,6 +21,13 @@ function openSecret(secret: string | undefined): KeyObject {
   try { key = createPrivateKey({ key: Buffer.from(secret, 'base64'), format: 'der', type: 'pkcs8' }); } catch { throw new Error('SBX_RELEASE_KEY is not a private key.'); }
   if (key.asymmetricKeyType !== 'ed25519') throw new Error('SBX_RELEASE_KEY is not an Ed25519 key.');
   return key;
+}
+
+/** The oldest Node.js in a range such as `24.x`, the form that package.json uses. */
+export function oldestNode(range: string): string {
+  const [, major] = /^(\d+)\.x$/.exec(range) ?? [];
+  if (!major) throw new Error(`package.json has a Node.js range that names no oldest version: ${range}`);
+  return major + '.0.0';
 }
 
 async function publishedSchemas(): Promise<Record<string, string[]>> {
@@ -52,7 +60,7 @@ async function signRelease(directory: string, version: string, expected: readonl
   describe(tarball + '.sig', packageSignature);
   files.sort((a, b) => (a.name < b.name ? -1 : 1));
   const manifest: ReleaseManifest = {
-    version: 1, purpose: 'sbx-release', keyId: keyIdOf(publicKey), release: version, node: '24.0.0', schemas: await publishedSchemas(), files,
+    version: 1, purpose: 'sbx-release', keyId: keyIdOf(publicKey), release: version, node: oldestNode(packageManifest.engines.node), schemas: await publishedSchemas(), files,
   };
   const bytes = Buffer.from(JSON.stringify(manifest, null, 2) + '\n');
   await writeFile(join(directory, tarball + '.sig'), packageSignature, { flag: 'wx' });
