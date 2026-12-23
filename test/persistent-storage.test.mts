@@ -101,6 +101,19 @@ void test('rejects mixed ownership, competing writers and implicit image copies'
     { code: 'INVALID_ATTACHMENT' });
 });
 
+void test('containers in virtual machines of their own share no volume', async (t) => {
+  const tree = await mkdtemp(join(tmpdir(), 'sbx-storage-apart-'));
+  t.after(() => rm(tree, { recursive: true, force: true }));
+  const planWith = async (isolation: string, other: string) => {
+    await writeFile(join(tree, 'sandbox.yaml'), JSON.stringify({ apiVersion: 'sandbox/v1alpha2', source: { kind: 'overlay' }, instance: { isolation },
+      services: { writer: { ...service, storage: [volume, { ...volume, target: '/again' }] }, reader: { ...service, storage: [{ ...volume, source: other }] } } }));
+    return compilePlan({ tree });
+  };
+  await planWith('shared-vm', volume.source);
+  await planWith('vm-per-container', 'other');
+  await assert.rejects(planWith('vm-per-container', volume.source), { code: 'INVALID_ATTACHMENT', message: /"writer" and "reader" share the volume/ });
+});
+
 void test('only writers selected in the same profile compete for a template volume', async (t) => {
   const tree = await mkdtemp(join(tmpdir(), 'sbx-storage-profile-'));
   t.after(() => rm(tree, { recursive: true, force: true }));

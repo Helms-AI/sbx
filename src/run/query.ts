@@ -2,6 +2,7 @@ import type { RunId, Identity } from '../domain/identity.ts';
 import { openRunStore } from '../store/index.ts';
 import { runVersion, scopedTree } from './store.ts';
 import { RunError } from './errors.ts';
+import { field } from './field.ts';
 
 import type { RunStatus } from './journal.ts';
 export type { RunStatus };
@@ -16,8 +17,7 @@ interface Snapshot {
 }
 
 interface RunRecord extends Snapshot {
-  readonly resources?: readonly { readonly kind: string }[];
-  readonly providers?: { readonly runtime?: { readonly isolation?: { readonly mode: string } } };
+  readonly resources?: readonly { readonly kind: string; readonly intent?: unknown }[];
   readonly summary?: object;
 }
 
@@ -52,9 +52,9 @@ function fresh(summary: object | undefined, now: number): boolean {
 
 export function publicRun(record: RunRecord, now: number): PublicRun {
   const { id, generation, revision, status, tree, createdAt, expiresAt, summary } = record;
-  // The journal names the bound engine even when the run has native programs only.
-  const isolation = record.resources?.length ? record.providers?.runtime?.isolation?.mode : undefined;
-  const identity = { id, generation, revision, tree, createdAt, expiresAt, ...(isolation && { isolation }) };
+  // What the run network was asked to be. A run with native programs only has none.
+  const isolation = field(record.resources?.find(({ kind }) => kind === 'network')?.intent, 'isolation');
+  const identity = { id, generation, revision, tree, createdAt, expiresAt, ...(typeof isolation === 'string' && { isolation }) };
   const result = { ...summary, ...identity, status };
   if ((status === 'ready' || status === 'degraded') &&
       (!fresh(summary, now) || (expiresAt !== null && now >= expiresAt))) {

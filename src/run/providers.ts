@@ -99,14 +99,14 @@ runtimeProviders.register({
   }),
 });
 
-// Apple's `container` gives every run its own virtual machine, with a Docker engine inside it.
+// Apple's `container` gives every run its own virtual machine, or every container one, with a Docker engine inside.
 runtimeProviders.register({
   type: 'apple', version: builtinVersion, workloads: 'container', capabilities: [...appleCapabilities],
   settings: appleSettings,
   locations: ['container'],
   executables: ['container'],
   engineOptions: appleEngineOptions,
-  isolation: { mode: 'shared-vm', engineImage },
+  isolation: { defaultMode: 'shared-vm', engineImage },
   open: (settings, { executables } = {}) => ({
     capabilities: () => [...appleCapabilities], ...appleBackend(settings, executables?.['container']),
   }),

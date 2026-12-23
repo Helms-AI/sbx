@@ -15,7 +15,7 @@ import type { State } from './fixtures/apple/fake-container.mts';
 
 interface Body {
   Name?: string; Image?: string; Labels: Record<string, string>;
-  HostConfig?: { NetworkMode: string; Memory?: number; PortBindings: Record<string, { HostIp: string; HostPort: string }[]> };
+  HostConfig?: { NetworkMode: string; Memory?: number; ExtraHosts?: string[]; PortBindings: Record<string, { HostIp: string; HostPort: string }[]> };
 }
 const strings = { type: 'object', additionalProperties: { type: 'string' } };
 const isBody = new Ajv().compile<Body>({ type: 'object', required: ['Labels'], properties: {
@@ -34,7 +34,7 @@ interface Item { group: string; id: string; state: string; body: Body }
 
 export const busybox = 'sha256:' + 'a'.repeat(64);
 
-/** The Docker API that every machine of one test shares. */
+/** The Docker API inside a machine. Every machine that holds a whole run shares one, and the machine of one container has its own. */
 async function dockerEngine(t: TestContext, socket: string) {
   const items = new Map<string, Item>();
   const requests: string[] = [];
@@ -92,6 +92,7 @@ export async function appleService(t: TestContext) {
   const [stateFile, container, engineSocket, home] = [join(base, 'state.json'), join(base, 'container.mts'), join(base, 'e'), join(base, 'v')];
   await mkdir(home, { mode: 0o700 });
   const docker = await dockerEngine(t, engineSocket);
+  const guests = [await dockerEngine(t, engineSocket + '-0'), await dockerEngine(t, engineSocket + '-1')] as const;
   const initial: State = {
     calls: [], networks: {}, machines: {}, engine: engineSocket, version: '1.8.0', service: 'running', appRoot: '/Users/op/container/',
     images: {
@@ -109,7 +110,7 @@ export async function appleService(t: TestContext) {
     return state;
   };
   return {
-    base, container, home, docker, read,
+    base, container, home, docker, guests, read,
     async update(change: Partial<State> | ((state: State) => void)) {
       const state = await read();
       if (typeof change === 'function') change(state); else Object.assign(state, change);

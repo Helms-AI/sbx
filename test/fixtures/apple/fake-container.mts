@@ -1,11 +1,12 @@
 // A stand-in for Apple's `container`. A test copies this file behind a `#!node` line, with STATE_FILE replaced by the
 // path of a JSON file that holds the networks, machines and images. Each call is appended to `calls`. The engine
-// inside a machine is a Docker API that the test serves itself: `run` links the published socket to it.
+// inside a machine is a Docker API that the test serves itself: `run` links the published socket to it. The machine of one
+// container, whose name ends in `-<n>`, gets the engine at `<engine>-<n>`.
 // Faults a test can set: `service: 'stopped'`, `busyPorts: <n>` fails that many runs, `deadEngine: true` never links the
-// socket, `replies` answers a command with another value, `denies` makes commands fail, `tamper: true` saves another image than the one asked for, `failRun: true` makes a machine and then fails.
+// socket, `replies` answers a command with another value, `denies` makes commands fail, `late` adds machines after the next list, `tamper: true` saves another image than the one asked for, `failRun: true` makes a machine and then fails.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, rmdirSync, symlinkSync, writeFileSync } from 'node:fs';
 
 export interface Machine { labels: Record<string, string>; state: string; ports: string[]; socket: string; network: string; argv: string[] }
 export interface State {
@@ -15,9 +16,17 @@ export interface State {
   images: Record<string, { index: string; arm64?: string }>;
   engine: string; version: string; service: string; appRoot: string;
   busyPorts?: number; pullFails?: string; wide?: boolean; deadEngine?: boolean; tamper?: boolean; failRun?: boolean; garbage?: boolean;
-  replies?: Record<string, unknown>; denies?: string[];
+  late?: Record<string, Machine>; replies?: Record<string, unknown>; denies?: string[];
 }
 const file = 'STATE_FILE';
+// Machines start side by side, and each command reads and writes the whole file.
+for (let tries = 0; ; tries++) {
+  try { mkdirSync(file + '.lock'); break; } catch (error) {
+    if (tries > 2_000) throw error;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+  }
+}
+process.on('exit', () => rmdirSync(file + '.lock'));
 // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the test that starts this program writes the file
 const state = JSON.parse(readFileSync(file, 'utf8')) as State;
 const save = () => writeFileSync(file, JSON.stringify(state));
@@ -37,6 +46,20 @@ if (state.service !== 'running' && argv[0] !== 'system') fail('XPC connection er
 const network = (name: string) => ({
   id: name, configuration: { name, labels: state.networks[name]?.labels, creationDate: state.networks[name]?.created }, status: {},
 });
+// The machine of container <n> has the address 192.168.65.<n + 2>.
+const addressOf = (name: string) => '192.168.65.' + (2 + Number(/-(\d+)$/.exec(name)?.[1] ?? 0));
+const machine = (name: string) => {
+  const found = state.machines[name];
+  assert.ok(found);
+  return { id: name, status: { state: found.state, networks: [{ ipv4Address: addressOf(name) + '/24' }] }, configuration: {
+    labels: found.labels, networks: [{ network: found.network }],
+    publishedSockets: [{ hostPath: found.socket, containerPath: '/var/run/docker.sock' }],
+    publishedPorts: found.ports.map((item) => {
+      const [, hostAddress, hostPort, containerPort, proto] = /^(.+):(\d+):(\d+)\/(tcp|udp)$/.exec(item) ?? [];
+      return { hostAddress: state.wide ? '0.0.0.0' : hostAddress, hostPort: Number(hostPort), containerPort: Number(containerPort), proto, count: 1 };
+    }),
+  } };
+};
 const verb = argv[0] === 'image' || argv[0] === 'network' || argv[0] === 'system' ? argv.slice(0, 2).join(' ') : argv[0];
 if (state.denies?.includes(verb ?? '')) fail('internal error');
 if (state.replies && Object.hasOwn(state.replies, verb ?? '')) {
@@ -69,18 +92,13 @@ if (state.replies && Object.hasOwn(state.replies, verb ?? '')) {
   save();
   if (busy) fail('bind(descriptor:ptr:bytes:): Address already in use (errno: 48)');
   if (state.failRun) fail('the virtual machine could not be started');
-  if (!state.deadEngine) symlinkSync(state.engine, socket);
+  if (!state.deadEngine) symlinkSync(state.engine + (/-\d+$/.exec(name)?.[0] ?? ''), socket);
+} else if (verb === 'ls') {
+  print(Object.keys(state.machines).map(machine));
+  if (state.late) { Object.assign(state.machines, state.late); delete state.late; save(); }
 } else if (verb === 'inspect') {
-  const found = state.machines[last];
-  if (!found) fail('container not found: ' + last);
-  print([{ id: last, status: { state: found.state }, configuration: {
-    labels: found.labels, networks: [{ network: found.network }],
-    publishedSockets: [{ hostPath: found.socket, containerPath: '/var/run/docker.sock' }],
-    publishedPorts: found.ports.map((item) => {
-      const [, hostAddress, hostPort, containerPort, proto] = /^(.+):(\d+):(\d+)\/(tcp|udp)$/.exec(item) ?? [];
-      return { hostAddress: state.wide ? '0.0.0.0' : hostAddress, hostPort: Number(hostPort), containerPort: Number(containerPort), proto, count: 1 };
-    }),
-  } }]);
+  if (!state.machines[last]) fail('container not found: ' + last);
+  print([machine(last)]);
 } else if (verb === 'delete') {
   const found = state.machines[last];
   if (!found) fail('container not found: ' + last);

@@ -51,7 +51,7 @@ export function createContext({ plan, executables, plugins, imageGrants, run, pr
   };
   const forward = engine?.forward?.bind(engine);
   const containers: Context['containers'] = engine ? containerLauncher(run, engine, values, undefined, prepared.mounts,
-    forward ? forwarders({run, engine: {forward}, processes, signal}) : undefined, sourceFor) : {
+    forward ? forwarders({run, engine: {forward}, processes, signal}) : undefined, sourceFor, prepared.isolation) : {
       async prepare(workloads) { if (workloads.length) throw new RunError('ENGINE_UNAVAILABLE', 'Missing container engine.'); },
       async start() { throw new RunError('ENGINE_UNAVAILABLE', 'Missing container engine.'); },
       async restore() { throw new RunError('ENGINE_UNAVAILABLE', 'Missing container engine.'); },

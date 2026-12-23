@@ -2,7 +2,8 @@ import type { SourceLocation } from '../errors.ts';
 import type { Plan, Workload } from '../plan/contracts.ts';
 import type { Run } from './controller.ts';
 import type { Publication } from './docker-contracts.ts';
-import type { EndpointRequest, HealthRequest, Member, WorkloadRequest } from './runtime-contracts.ts';
+import type { EndpointRequest, HealthRequest, Member, Place, WorkloadRequest } from './runtime-contracts.ts';
+import type { Isolation } from '../plan/overlay.ts';
 import type { forwarders } from './forwards.ts';
 import type { Values } from './values.ts';
 
@@ -83,9 +84,11 @@ async function treeMount(workload: Workload, mounts: ReadonlyMap<string, Mount> 
 // `granted` holds the tree mounts the grant approved, by workload. Without it no host path is ever sent.
 // `forwards` opens the endpoints of an engine that declares `forward` in place of `publish`. See ./forwards.ts.
 // `sourceFor(workload)` may name another source for one workload, such as an image plug-in.
+// `isolation` is how the plan spreads containers over virtual machines, if it says so.
 export function containerLauncher(run: Run, engine: Engine, values: Values, source: Source = imageSource(),
   granted?: ReadonlyMap<string, Mount>, forwards?: Forwarders,
-  sourceFor: (workload: Workload) => Promise<Source | undefined> | Source | undefined = () => undefined): Launcher {
+  sourceFor: (workload: Workload) => Promise<Source | undefined> | Source | undefined = () => undefined,
+  isolation?: Isolation): Launcher {
   const images = new Map<string, Image>();
   const keyOf = ({ image, imageSource: from }: Workload) => JSON.stringify([from?.source ?? source.type, image]);
   const named = new Map<string, string>();
@@ -93,9 +96,14 @@ export function containerLauncher(run: Run, engine: Engine, values: Values, sour
   let network: string | undefined;
   // An engine with scoped volumes keeps each volume inside the run network, so the request names it.
   const scoped = supports(engine, 'scoped-volumes');
-  // An engine that puts the whole run in one virtual machine sizes it once, so it is told every workload up front.
+  // An engine sizes its virtual machines before the first container starts, so it is told every workload up front.
   const members: Member[] = [];
-  const volume = (logical: string, network: string) => run.create('volume', logical, scoped ? { network: { id: network } } : undefined);
+  const names = new Map<string, string[]>();
+  // Where a workload runs. With a machine for each container, that is its place among the members.
+  const place = (workload: Workload, network: string): Place =>
+    ({ id: network, ...(isolation === 'vm-per-container' && { machine: [...names.keys()].indexOf(workload.id) }) });
+  const volume = (logical: string, workload: Workload, network: string) =>
+    run.create('volume', logical, scoped ? { network: place(workload, network) } : undefined);
   return {
     // Restarts any forwarder of a workload that has exited.
     restore(id, opened) {
@@ -110,7 +118,8 @@ export function containerLauncher(run: Run, engine: Engine, values: Values, sour
         if (error instanceof RunError) error.step ??= 'engine';
         throw error;
       }
-      if (supports(engine, 'shared-vm')) {
+      if (supports(engine, isolation ?? 'shared-vm')) {
+        for (const { id, networkAliases = [] } of workloads) names.set(id, [id, ...networkAliases]);
         members.push(...workloads.map(({ ports, engineOptions }) => {
           const options = engineOptions?.[engine.type];
           return { endpoints: ports.map(publication), ...(options && { engineOptions: options }) };
@@ -136,7 +145,7 @@ export function containerLauncher(run: Run, engine: Engine, values: Values, sour
       const entrypoint = command(workload.entrypoint, workload.location);
       const image = images.get(keyOf(workload));
       if (!image) throw new RunError('IMAGE_NOT_LOCAL', 'The workload image has not been resolved.');
-      network ??= await run.create('network', 'private', members.length ? { members } : undefined);
+      network ??= await run.create('network', 'private', members.length ? { ...(isolation && { isolation }), members } : undefined);
       const mounts: NonNullable<WorkloadRequest['mounts']> = [];
       for (const { lifetime, source, target, readOnly, noCopy } of workload.storage) {
         if (lifetime === 'persistent') {
@@ -144,7 +153,7 @@ export function containerLauncher(run: Run, engine: Engine, values: Values, sour
           mounts.push({ volume: retained, target, ...(readOnly !== undefined && {readOnly}), noCopy: true });
           continue;
         }
-        const id = named.get(source) ?? await volume(source, network);
+        const id = named.get(source) ?? await volume(source, workload, network);
         named.set(source, id);
         mounts.push({ volume: id, target, ...(readOnly !== undefined && {readOnly}), ...(noCopy !== undefined && {noCopy}) });
       }
@@ -154,15 +163,16 @@ export function containerLauncher(run: Run, engine: Engine, values: Values, sour
           unsupported('The image declares an unsupported volume target.', workload.location);
         }
         if (!mounts.some((mount) => mount.target === target)) {
-          mounts.push({ volume: await volume(workload.id + ':' + target, network), target });
+          mounts.push({ volume: await volume(workload.id + ':' + target, workload, network), target });
         }
       }
       const mount = await treeMount(workload, granted, engine);
       const endpoints = workload.ports.map(publication);
       const engineOptions = workload.engineOptions?.[engine.type];
+      const peers = isolation === 'vm-per-container' && [...names].flatMap(([other, aliases], machine) => (other === workload.id ? [] : [{ machine, aliases }]));
       const id = await run.create('container', workload.id, {
         image: image.id, ...(argv && {argv}), ...(entrypoint && {entrypoint}), env: values.environment(workload),
-        network: { id: network, aliases: [workload.id, ...(workload.networkAliases ?? [])] }, mounts,
+        network: { ...place(workload, network), aliases: [workload.id, ...(workload.networkAliases ?? [])], ...(peers && { peers }) }, mounts,
         ...(mount && {mount}), endpoints, ...(health && {health}), ...(engineOptions && {engineOptions}),
       });
       const started = await run.startContainer(id);
@@ -208,7 +218,11 @@ export async function launchContainers(plan: Plan, run: Run, engine: Engine): Pr
   }
   workloads.forEach(add);
   if (plan.instance.listeners.length) unsupported('Listeners require a gateway supervisor.', plan.instance.listeners[0]?.location);
-  const executor = containerLauncher(run, engine, runtimeValues(plan, workloads, new Map()));
+  const isolation = plan.capabilities.network?.isolation;
+  if (isolation && !supports(engine, isolation)) {
+    throw new RunError('PROVIDER_CAPABILITY', `The ${engine.type} engine cannot provide "${isolation}", which this plan asks for.`);
+  }
+  const executor = containerLauncher(run, engine, runtimeValues(plan, workloads, new Map()), undefined, undefined, undefined, undefined, isolation);
   await executor.prepare(ordered);
   const publications = [];
   for (const workload of ordered) {

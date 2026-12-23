@@ -285,7 +285,7 @@ A runtime provider lists its **capabilities**. `validate` fails with
 | `find` | Looks up objects by ownership marks, only to settle a create with no reply. | Yes | Yes | Yes | Yes | No |
 | `mount` | Mounts one tree directory read-only. See [Mounting the tree](#mounting-the-tree-into-a-container). | Yes | No | No | No | No |
 | `shared-vm` | Runs all containers of a run in one virtual machine. See [Apple's container](#apples-container). | No | No | Yes | No | No |
-| `vm-per-container` | Runs each container in a virtual machine of its own. | No | No | No | No | No |
+| `vm-per-container` | Runs each container in a virtual machine of its own. | No | No | Yes | No | No |
 | `processes` | Runs native programs in a supervised process group. | No | No | No | No | Yes |
 
 Pulling and building an image are capabilities an image source must list: `pull`
@@ -1829,7 +1829,7 @@ inside a container are fine, because sbx lets Podman choose the loopback port.
 
 The `apple` type runs each sandbox in a virtual machine (VM) of its own, with
 [Apple's `container`](https://github.com/apple/container) 1.8 or newer on a Mac
-with Apple silicon. Every container of the run is inside that one VM, in a small
+with Apple silicon. By default, every container of the run is inside one VM, in a small
 Docker engine that sbx starts there. Docker Desktop is not needed.
 
 ```yaml
@@ -1859,22 +1859,33 @@ needs `sandbox/v1alpha2`:
 | --- | --- |
 | Not set | The engine decides. `apple` uses one VM for the run. |
 | `shared-vm` | One VM for the run. An engine that can't do that is refused with `PROVIDER_CAPABILITY`. |
-| `vm-per-container` | One VM for each container. No built-in engine does this yet, so it is refused with `PROVIDER_CAPABILITY`. |
+| `vm-per-container` | One VM for each container. An engine that can't do that is refused with `PROVIDER_CAPABILITY`. |
 
 Setting or changing it needs a new review. `status` and `ls` report the mode in use
 as `isolation`.
 
+With `vm-per-container`:
+
+- **Containers call each other by name**, as they do in one VM, whichever starts first.
+  They reach every port of each other, except 64000 to 64511, which sbx uses.
+  Programs on this Mac reach only the endpoints of the plan.
+- **Containers can't share a volume.** Such a plan is refused with `INVALID_ATTACHMENT`.
+- **It takes more memory and time.** Each VM has its own engine and its own copy of the
+  image. All VMs start before the first container does, four at a time. A run has
+  at most 64.
+
 - **Program.** `container` is an absolute path and is never searched for. Approval
   pins it by path and SHA-256, as it does `kubectl`. A changed program stops with
   `TRUST_PROVIDER` or `ENGINE_CONTAINER`.
-- **Network.** Each run gets an Apple network of its own, so the VM of one run can't
-  reach the VM of another. Outbound traffic is allowed.
+- **Network.** Each run gets an Apple network of its own, so the VMs of one run can't
+  reach the VMs of another. Outbound traffic is allowed.
 - **Ports.** Apple's `container` publishes on `127.0.0.1` only. The ports are reserved when the
   VM starts. If a client closes its sending side before the reply arrives, the reply
   is lost. Browsers and WebSocket clients don't do that.
 - **Memory.** The VM gets the memory limits of its containers added up, plus 512 MB
   for the engine, and at least 2 GB. A container without a limit counts as 512 MB.
-  The VM never gets more than half of this Mac's memory.
+  The VM never gets more than half of this Mac's memory. A VM for a single container gets at
+  least 1 GB, and a run whose VMs would need more than half in total is refused with `ENGINE_REQUEST`.
 - **Images** must be for `linux/arm64`. They are copied into the VM at each start, which
   takes a few seconds for a large image.
 - **`image pull`** uses Apple's own command, so it can use registry logins that you
@@ -1886,7 +1897,8 @@ as `isolation`.
 
 > [!IMPORTANT]
 > A VM has its own Linux kernel, so a container does not share one with other
-> sandboxes. The containers of one run share that kernel. The engine inside the VM
+> sandboxes. The containers of one run share that kernel, unless each has a VM of
+> its own. The engine inside a VM
 > runs with full rights over the VM. This setup has not had a separate security
 > review, so don't rely on it to contain code that you don't trust.
 
@@ -3251,7 +3263,7 @@ prints as `{"version": 1, "error": {"code", "message", "location"}}` on stderr.
 | `DEPENDENCY_CYCLE` | The workloads, or their outputs and environment values, form a cycle. |
 | `INVALID_REPLACEMENT` | A `fake` does not name a runnable long-running replacement. |
 | `INVALID_PROFILE` | A profile names an unknown source profile or workload. |
-| `INVALID_ATTACHMENT` | A TCP probe without a TCP endpoint, or a container target port that is not a fixed number. |
+| `INVALID_ATTACHMENT` | A TCP probe without a TCP endpoint, a container target port that is not a fixed number, or a volume shared by containers under `isolation: vm-per-container`. |
 | `UNSAFE_ATTACHMENT` | A Compose publication on an address that is not loopback, or in `ingress` mode. |
 | `UNSAFE_MOUNT` | A tree mount through a link, with a `build`, or with a volume at or under its target. |
 | `INVALID_ROUTE` | Route options that do not fit its match or action. |

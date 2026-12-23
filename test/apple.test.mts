@@ -50,6 +50,9 @@ const lamp = (network: string, extra: Partial<WorkloadRequest> = {}): WorkloadRe
   network: { id: network, aliases: ['lamp'] }, endpoints: [endpoint(8093)], ...extra,
 });
 const code = (value: string) => ({ code: value });
+const required = <T,>(value: T | undefined): T => { assert.ok(value !== undefined); return value; };
+/** One machine for each member. */
+const apart = (members: Member[]): ResourceRequest => ({ kind: 'network', ...named(), isolation: 'vm-per-container', members });
 
 void test('a run gets one machine on a network of its own, and nothing of it is left after removal', async (t) => {
   const f = await appleService(t);
@@ -99,7 +102,7 @@ void test('a run gets one machine on a network of its own, and nothing of it is 
 
 void test('the machine is sized for every workload of the run, before the first one starts', async (t) => {
   const engine = (await appleService(t)).open();
-  const size = async (members?: Member[]) => (await networkPlan(engine, networkRequest(members))).machine;
+  const size = async (members?: Member[]) => required((await networkPlan(engine, networkRequest(members))).machines[0]);
   const small = await size([{ endpoints: [endpoint(80)] }]);
   assert.deepEqual([small.memoryMiB, small.tcp, small.udp], [2048, 2, 0]);
   const large = await size([
@@ -142,6 +145,116 @@ void test('a port stays with its container when the connection to the machine is
   const [given] = await engine.start(second.id, second);
   assert.ok(held && given);
   assert.notEqual(given.port, held.port);
+});
+
+void test('each container gets a machine of its own, and knows the others by name', async (t) => {
+  const f = await appleService(t);
+  const engine = f.open();
+  const network = await make(engine, apart([{ endpoints: [endpoint(8093)] }, { endpoints: [] }]));
+  const [first, second] = [network.id + '-0', network.id + '-1'];
+  const { machines } = await f.read();
+  assert.deepEqual(Object.keys(machines).sort(), [first, second]);
+  for (const machine of Object.values(machines)) assert.deepEqual([machine.network, machine.labels], [network.id, network.labels]);
+  assert.deepEqual([machines[first]?.ports.length, machines[second]?.ports.length], [2, 0]);
+
+  const volume = await make(engine, { kind: 'volume', ...named(), network: { id: network.id, machine: 0 } });
+  // The first container knows the second before that one exists. Its own names stay its own.
+  const one = await make(engine, lamp(network.id, { mounts: [{ volume: volume.id, target: '/data' }],
+    network: { id: network.id, machine: 0, aliases: ['lamp', 'light'], peers: [{ machine: 1, aliases: ['moth', 'light'] }] } }));
+  const two = await make(engine, lamp(network.id, { endpoints: [],
+    network: { id: network.id, machine: 1, aliases: ['moth'], peers: [{ machine: 0, aliases: ['lamp'] }] } }));
+  assert.deepEqual([one.id.split('/')[0], two.id.split('/')[0], volume.id.split('/')[0]], [first, second, first]);
+  const hosts = f.guests.map(({ items }) => [...items.values()].filter(({ group }) => group === 'containers').map(({ body }) => body.HostConfig?.ExtraHosts));
+  assert.deepEqual(hosts, [[['moth:192.168.65.3']], [['lamp:192.168.65.2']]]);
+  assert.equal(f.docker.items.size, 0);
+  assert.equal((await engine.start(one.id, one))[0]?.host, '127.0.0.1');
+  assert.deepEqual(await engine.start(two.id, two), []);
+
+  // Another command finds and removes everything from the recorded marks and IDs alone.
+  const later = f.open();
+  for (const [kind, item] of [['network', network], ['volume', volume], ['container', one], ['container', two]] as const) {
+    assert.deepEqual((await later.find(kind, item.labels)).map(({ id }) => id), [item.id]);
+  }
+  assert.equal((await later.find('container', { 'io.sandbox.run': run })).length, 2);
+  await f.update((state) => { required(state.machines[second]).state = 'stopped'; });
+  assert.equal(await f.open().inspect('container', two.id), null);
+  assert.equal((await f.open().inspect('container', one.id))?.running, true);
+  await assert.rejects(make(f.open(), lamp(network.id, { network: { id: network.id, machine: 0, aliases: ['lamp'], peers: [{ machine: 1, aliases: ['moth'] }] } })),
+    { code: 'OWNERSHIP_MISMATCH', refused: true });
+  await later.remove('network', network.id, network);
+  const left = await f.read();
+  assert.deepEqual([left.networks, left.machines, await readdir(f.home)], [{}, {}, []]);
+});
+
+void test('a volume or a container stays in its own machine', async (t) => {
+  const engine = (await appleService(t)).open();
+  const id = machineName('x');
+  const volume = `${id}-1/${named().name}`;
+  await plan(engine, lamp(id, { network: { id, machine: 1, aliases: [] }, mounts: [{ volume, target: '/data' }] }));
+  for (const request of [
+    lamp(id, { network: { id, machine: 0, aliases: [] }, mounts: [{ volume, target: '/data' }] }),
+    ...[-1, 1.5, 64, NaN].map((machine) => lamp(id, { network: { id, machine, aliases: [] } })),
+    lamp(id + '-1'),
+    lamp(id, { network: { id, machine: 0, aliases: [], peers: [{ machine: 0, aliases: ['moth'] }] } }),
+    lamp(id, { network: { id, machine: 0, aliases: [], peers: [{ machine: 1, aliases: ['moth:1.1.1.1 x'] }] } }),
+    { kind: 'volume', ...named(), network: { id, machine: 64 } } as const,
+  ]) await assert.rejects(plan(engine, request), code('ENGINE_REQUEST'), JSON.stringify(request));
+});
+
+void test('machines for single containers are small, and together never take more than half of this Mac', async (t) => {
+  const engine = (await appleService(t)).open();
+  const sizes = async (members: Member[]) => (await networkPlan(engine, apart(members))).machines.map(({ memoryMiB, tcp }) => [memoryMiB, tcp]);
+  assert.deepEqual(await sizes([{ endpoints: [endpoint(80)] }, { endpoints: [], engineOptions: { memory: '768m' } }]), [[1024, 2], [1280, 0]]);
+  await assert.rejects(sizes([]), code('ENGINE_REQUEST'));
+  await assert.rejects(sizes(Array.from({ length: 65 }, () => ({ endpoints: [], engineOptions: { memory: '1k' } }))), code('ENGINE_REQUEST'));
+  await assert.rejects(sizes([{ endpoints: [] }, { endpoints: [], engineOptions: { memory: '8000g' } }]), { code: 'ENGINE_REQUEST', message: /half of this Mac/ });
+});
+
+void test('a machine that appears while a run network is removed goes too', async (t) => {
+  const f = await appleService(t);
+  const engine = f.open();
+  const network = await make(engine, apart([{ endpoints: [] }, { endpoints: [] }]));
+  await f.update((state) => {
+    const name = network.id + '-1';
+    state.late = { [name]: required(state.machines[name]) };
+    Reflect.deleteProperty(state.machines, name);
+  });
+  await engine.remove('network', network.id, network);
+  const { networks, machines } = await f.read();
+  assert.deepEqual([networks, machines, await readdir(f.home)], [{}, {}, []]);
+});
+
+void test('a machine that cannot get its first ports starts on others, and a list that is no list is refused', async (t) => {
+  const f = await appleService(t);
+  await f.update({ busyPorts: 1 });
+  const network = await make(f.open(), apart([{ endpoints: [endpoint(80), endpoint(53, 'udp')] }]));
+  assert.equal((await f.read()).machines[network.id + '-0']?.ports.length, 4);
+  await f.update({ replies: { ls: {} } });
+  await assert.rejects(f.open().find('container', network.labels), code('ENGINE_RESPONSE'));
+  await assert.rejects(f.open().remove('network', network.id, network), code('ENGINE_RESPONSE'));
+  // An address that is not one leaves the others without a way to call it.
+  await f.update((state) => { state.replies = { inspect: [{ status: { state: 'running', networks: [{ ipv4Address: 'x' }] },
+    configuration: { labels: network.labels, publishedPorts: [] } }] }; });
+  await assert.rejects(make(f.open(), lamp(network.id, { endpoints: [], network: { id: network.id, machine: 0, aliases: [], peers: [{ machine: 1, aliases: ['moth'] }] } })),
+    code('OWNERSHIP_MISMATCH'));
+});
+
+void test('when one of several machines fails, the others are found and removed', async (t) => {
+  const f = await appleService(t);
+  await f.guests[1].close();
+  const request = apart([{ endpoints: [] }, { endpoints: [] }]);
+  await assert.rejects(make(f.open({ bootMs: 6_000 }), request), (error: unknown) => error instanceof Error && !('refused' in error && error.refused));
+  const engine = f.open();
+  const [left] = await engine.find('network', request.marks);
+  assert.ok(left);
+  // A machine that someone else marked stops the removal before anything is deleted.
+  await f.update((state) => { required(state.machines[left.id + '-1']).labels = {}; });
+  await assert.rejects(engine.remove('network', left.id, { ...left, labels: request.marks }), code('OWNERSHIP_MISMATCH'));
+  assert.equal(Object.keys((await f.read()).machines).length, 2);
+  await f.update((state) => { required(state.machines[left.id + '-1']).labels = request.marks; });
+  await engine.remove('network', left.id, { ...left, labels: request.marks });
+  const { networks, machines } = await f.read();
+  assert.deepEqual([networks, machines], [{}, {}]);
 });
 
 void test('a taken port starts the machine again, and other failures do not', async (t) => {
@@ -484,8 +597,10 @@ void test('an intent that the plan did not make is refused before anything start
   assert.ok(workload.kind === 'workload');
   assert.deepEqual([checkIntent(network), checkIntent(workload)], [network, workload]);
   const forged: unknown[] = [
-    { ...network, engineImage: 'docker.io/library/other:1' }, { ...network, machine: { ...network.machine, cpus: 0 } }, { ...network, mount: '/' },
-    { ...network, labels: { 'a b': 'c' } }, { ...workload, network: 'default' }, { ...workload, network: machineName('other') },
+    { ...network, engineImage: 'docker.io/library/other:1' }, { ...network, machines: [{ ...network.machines[0], cpus: 0 }] }, { ...network, machines: [] },
+    { ...network, machines: [...network.machines, ...network.machines] }, { ...network, isolation: 'none' }, { ...network, mount: '/' },
+    { ...network, labels: { 'a b': 'c' } }, { ...workload, machine: 'default' }, { ...workload, machine: machineName('other') },
+    { ...workload, peers: [{ machine: id, aliases: ['moth'] }] }, { ...workload, peers: 'moth' },
     { ...workload, image: `x#sha256:${'0'.repeat(64)}` }, { ...workload, name: named().name }, { ...workload, extra: true }, {}, null,
   ];
   const create = async (intent: unknown): Promise<void> => { await Reflect.apply(engine.create, engine, [intent]); };
@@ -551,7 +666,7 @@ async function project(t: TestContext, container: string, instance: object, serv
   return { base, tree, store, cli, cliIn, approve, overlay, up };
 }
 
-void test('the review shows how containers share machines, and a mode the engine lacks is refused', async (t) => {
+void test('the review shows how the containers of the plan share machines', async (t) => {
   const f = await appleService(t);
   const p = await project(t, f.container, { ttlSeconds: 60 });
   const review = await p.approve();
@@ -564,27 +679,24 @@ void test('the review shows how containers share machines, and a mode the engine
   assert.notEqual(field(declared, 'reviewId'), field(review, 'reviewId'));
   assert.equal((await p.cli('validate')).code, 0);
   await p.overlay({ ttlSeconds: 60, isolation: 'vm-per-container' });
-  await p.approve();
-  for (const command of [['validate'], ['up', '--detach']]) {
-    const refused = await p.cli(...command);
-    assert.notEqual(refused.code, 0);
-    assert.match(refused.out + refused.err, /PROVIDER_CAPABILITY/);
-  }
-  // Nothing was started, and nothing was recorded.
-  assert.deepEqual([(await f.read()).networks, (await readdir(p.store)).filter((name) => name.endsWith('.json'))], [{}, []]);
+  const separate = objectField(objectField(await p.approve(), 'providers'), 'runtime');
+  assert.deepEqual(field(separate, 'isolation'), { mode: 'vm-per-container', engineImage });
+  assert.equal((await p.cli('validate')).code, 0);
 });
 
 void test('an engine without virtual machines never runs a plan that asks for one', async (t) => {
   const f = await appleService(t);
-  const p = await project(t, f.container, { isolation: 'shared-vm' });
-  // The socket leads nowhere: the refusal comes before the engine is asked anything.
-  const socket = join(p.base, 'none');
-  const { records } = await resolveProviders({ tree: p.tree, configHome: join(p.base, 'config'), flags: engineFlags({ 'docker-socket': socket }) });
-  const authority = { launcher, grantStore: join(p.base, 'grants'), providers: records };
-  await enrollTrust({ tree: p.tree }, authority, (await reviewTrust({ tree: p.tree }, authority)).reviewId);
-  const refused = await p.cli('up', '--detach', '--docker-socket', socket);
-  assert.notEqual(refused.code, 0);
-  assert.match(refused.err, /PROVIDER_CAPABILITY/);
+  for (const isolation of ['shared-vm', 'vm-per-container']) {
+    const p = await project(t, f.container, { isolation });
+    // The socket leads nowhere: the refusal comes before the engine is asked anything.
+    const socket = join(p.base, 'none');
+    const { records } = await resolveProviders({ tree: p.tree, configHome: join(p.base, 'config'), flags: engineFlags({ 'docker-socket': socket }) });
+    const authority = { launcher, grantStore: join(p.base, 'grants'), providers: records };
+    await enrollTrust({ tree: p.tree }, authority, (await reviewTrust({ tree: p.tree }, authority)).reviewId);
+    const refused = await p.cli('up', '--detach', '--docker-socket', socket);
+    assert.notEqual(refused.code, 0);
+    assert.match(refused.err, /PROVIDER_CAPABILITY/);
+  }
 });
 
 void test('without the engine image, a pull says so before it downloads anything else', async (t) => {
@@ -657,11 +769,11 @@ void test('two sandboxes run in machines that cannot reach each other, and down 
 
   // The same probe reaches the first machine's own address, so silence from the second one means something.
   const probe = async (address: string) => {
-    const { code: exit, out, err } = await inside(first.id, `for p in 20000 20001 2375; do nc -z -w 3 ${address} $p && echo open $p; done; echo done`);
+    const { code: exit, out, err } = await inside(first.id, `for p in 64000 64001 2375; do nc -z -w 3 ${address} $p && echo open $p; done; echo done`);
     assert.equal(exit, 0, err);
     return out.trim().split('\n');
   };
-  assert.deepEqual(await probe(first.address), ['open 20000', 'done']);
+  assert.deepEqual(await probe(first.address), ['open 64000', 'done']);
   assert.deepEqual(await probe(second.address), ['done']);
 
   const pids = (await output('pgrep', '-f', `up .*${p.store}`)).split('\n').filter(Boolean).map(Number);
@@ -692,6 +804,56 @@ void test('the containers of one sandbox share a machine, its network and a volu
   const down = await p.cli('down', id);
   assert.equal(down.code, 0, down.err);
   await nothingLeft(engine, id);
+});
+
+void test('containers in machines of their own call each other by name, and another sandbox reaches none of them', real, async (t) => {
+  const serve = (id: string, port: number, extra: object = {}) => ({ run: 'container',
+    workload: { image: 'busybox:1.37', endpoint: { port, scheme: 'http' }, storage: [{ source: id + '-data', target: '/www' }], ...extra },
+    argv: ['sh', '-c', `echo ${id} > /www/index.html; httpd -p 5432 -h /www; exec httpd -f -p ${port} -h /www`], engineOptions: { apple: { memory: '64m' } } });
+  const p = await project(t, command, { ttlSeconds: 600, isolation: 'vm-per-container' }, { lamp: serve('lamp', 8093), moth: serve('moth', 8094, { needs: ['lamp'] }) });
+  await p.approve();
+  const engine = realEngine(t);
+  const start = async () => {
+    const { id, ready } = await p.up();
+    const [network, ...others] = await engine.find('network', { 'io.sandbox.run': id });
+    assert.ok(network && !others.length);
+    const listed = json(await output(command, 'ls', '--format', 'json'));
+    assert.ok(Array.isArray(listed));
+    const addresses = listed.filter((item) => String(field(item, 'id')).startsWith(network.id + '-'))
+      .map((item) => String(field(item, 'status', 'networks', 0, 'ipv4Address')).split('/')[0] ?? '');
+    assert.equal(addresses.length, 2);
+    assert.match((await p.cli('status', id)).out, /"isolation": ?"vm-per-container"/);
+    return { id, ready, addresses };
+  };
+  const [first, second] = [await start(), await start()];
+  for (const [index, name] of ['lamp', 'moth'].entries()) {
+    const text = await (await fetch(`http://127.0.0.1:${Number(field(first.ready, 'endpoints', index, 'port'))}/`)).text();
+    assert.equal(text, String(field(first.ready, 'endpoints', index, 'workload') ?? name) + '\n');
+  }
+  const inside = async (workload: string, script: string) => {
+    const ran = await p.cli('exec', first.id, '--workload', workload, '--', 'sh', '-c', script);
+    assert.equal(ran.code, 0, ran.err);
+    return ran.out;
+  };
+  // The first container calls the one that started after it, also on a port that no endpoint declares.
+  assert.equal(await inside('lamp', 'wget -T 5 -qO- http://moth:8094/; wget -T 5 -qO- http://moth:5432/; wget -T 5 -qO- http://lamp:8093/'), 'moth\nmoth\nlamp\n');
+  assert.equal(await inside('moth', 'wget -T 5 -qO- http://lamp:5432/; cat /sys/fs/cgroup/memory.max'), 'lamp\n67108864\n');
+  const probe = (address: string) => inside('lamp', `for p in 5432 8093 8094 64000 2375; do nc -z -w 3 ${address} $p && echo open $p; done; echo done`);
+  // The same probe reaches the neighbour in this sandbox, so silence from the other sandbox means something.
+  assert.match((await Promise.all(first.addresses.map(probe))).join(''), /open 5432/);
+  for (const address of second.addresses) assert.equal(await probe(address), 'done\n');
+  // A program on this Mac reaches published ports and nothing else. `nc` belongs to macOS, which lets it use the local network.
+  const fromMac = async (address: string, port: number) => {
+    const child = spawn('/usr/bin/nc', ['-z', '-G', '3', address, String(port)], { stdio: 'ignore' });
+    await once(child, 'close');
+    return child.exitCode === 0;
+  };
+  for (const address of first.addresses) assert.deepEqual([await fromMac(address, 64000), await fromMac(address, 5432)], [true, false]);
+  for (const { id } of [first, second]) {
+    const down = await p.cli('down', id);
+    assert.equal(down.code, 0, down.err);
+    await nothingLeft(engine, id);
+  }
 });
 
 const realBusybox = 'docker.io/library/busybox@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028';

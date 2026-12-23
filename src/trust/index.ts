@@ -14,6 +14,7 @@ import { compilePlan } from '../plan/compiler.ts';
 import { detectedVersion, readOverlay } from '../plan/config.ts';
 import { readTree } from '../tree.ts';
 import { builtinProviders } from '../wiring/index.ts';
+import { field } from '../run/field.ts';
 import {
   approvedImageSources, approvedMounts, approvedPlugins, requireCapabilities, resolveCapabilities, summarizeCapabilities,
 } from './capabilities.ts';
@@ -162,6 +163,8 @@ async function prepareReview(options: PlanRequest, authority: Authority): Promis
 export async function reviewTrust(options: PlanRequest, authority: Authority): Promise<Review> {
   const { tree, policy, providers, reviewId } = await prepareReview(options, authority);
   const rendered = policy.capabilities.find(({ kind }) => kind === 'frontend');
+  // What the plan chose, which an engine with virtual machines keeps in place of its default.
+  const chosen = field(policy.capabilities.find(({ kind }) => kind === 'network')?.scope, 'isolation');
   return {
     version, reviewId, project: digest(policy.family), tree: tree.root, family: policy.family, launcher: policy.launcher,
     // Says up front that the configuration under review is an evaluator's output, and which evaluator.
@@ -169,7 +172,7 @@ export async function reviewTrust(options: PlanRequest, authority: Authority): P
     linkedRoots: policy.linkedRoots, executableDirs: policy.executableDirs, grantStore: policy.store.path,
     providers: Object.fromEntries(Object.entries(providers)
       .map(([port, { instance, type, version: release, executables, isolation }]) =>
-        [port, { type, version: release, instance, ...(executables && { executables }), ...(isolation && { isolation }) }])),
+        [port, { type, version: release, instance, ...(executables && { executables }), ...(isolation && { isolation: { mode: typeof chosen === 'string' ? chosen : isolation.defaultMode, engineImage: isolation.engineImage } }) }])),
     capabilities: summarizeCapabilities(policy.capabilities),
   };
 }

@@ -2,14 +2,22 @@ import type { AppleApi } from './apple/contracts.ts';
 import type { DockerApi } from './docker-contracts.ts';
 import type { Kubernetes } from './kubernetes/contracts.ts';
 import type { ProcessAdapter } from './processes.ts';
+import type { Isolation } from '../plan/overlay.ts';
 
 export interface Expected { id: string; stamp?: string; labels: Record<string, string> }
 interface RequestBase { name: string; marks: Record<string, string> }
 /** One workload that the run network will hold. Every one is known before the first starts. */
 export interface Member { endpoints: EndpointRequest[]; engineOptions?: object }
-/** `members` is sent only to an engine that declares `shared-vm`: it sizes its virtual machine for them. */
-export interface NetworkRequest extends RequestBase { kind: 'network'; members?: Member[] }
-export interface VolumeRequest extends RequestBase { kind: 'volume'; network?: { id: string } }
+/**
+ * `members` is sent only to an engine that runs containers in virtual machines: it sizes them for these workloads.
+ * `isolation` is what the plan chose. Without it the engine uses its own default.
+ */
+export interface NetworkRequest extends RequestBase { kind: 'network'; isolation?: Isolation; members?: Member[] }
+/** `machine` is sent only under `vm-per-container`: the index in `members` of the workload whose machine holds the object. */
+export interface Place { id: string; machine?: number }
+/** What a workload calls another one that runs in a machine of its own. */
+export interface Peer { machine: number; aliases: string[] }
+export interface VolumeRequest extends RequestBase { kind: 'volume'; network?: Place }
 export interface EndpointRequest { target: number; protocol: 'tcp' | 'udp'; host: '127.0.0.1'; port: 'auto' | number }
 export interface HealthRequest {
   argv: string[]; interval?: number; timeout?: number; startPeriod?: number; startInterval?: number; retries?: number;
@@ -20,7 +28,7 @@ export interface WorkloadRequest extends RequestBase {
   argv?: string[];
   entrypoint?: string[];
   env?: Record<string, string>;
-  network: { id: string; aliases: string[] };
+  network: Place & { aliases: string[]; peers?: Peer[] };
   mounts?: { volume: string; target: string; readOnly?: boolean; noCopy?: boolean }[];
   mount?: { source: string; target: string };
   endpoints?: EndpointRequest[];

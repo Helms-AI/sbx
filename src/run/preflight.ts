@@ -2,6 +2,7 @@ import type { SourceLocation } from '../errors.ts';
 import type { Plan, Workload, Edge, Generated, PlannedJob, Value } from '../plan/contracts.ts';
 import type { ApprovedPlan, Mount } from '../trust/contracts.ts';
 import type { Engine } from './containers.ts';
+import type { Isolation } from '../plan/overlay.ts';
 export type Build = PlannedJob & {inputs: string[]; exclude: string[]; outputs: string[]};
 export interface Prepared {
   root: string;
@@ -15,6 +16,7 @@ export interface Prepared {
   reloadClosure(ids: Iterable<string>): Workload[];
   routeTargets: Map<string, string>;
   mounts: Map<string, Omit<Mount, 'id'>>;
+  isolation?: Isolation;
   builds: Build[];
 }
 import { join, resolve } from 'node:path';
@@ -222,7 +224,7 @@ export function prepareRuntime(plan: Plan, executables: ApprovedPlan['executable
     }
   }
   return {
-    root, order, workloads, jobs, paths, completed, watched, outputs, reloadClosure, routeTargets, mounts,
+    root, order, workloads, jobs, paths, completed, watched, outputs, reloadClosure, routeTargets, mounts, ...(isolation && { isolation }),
     builds: order.flatMap(({ id }) => builds.filter((build) => build.id === id)),
   };
 }

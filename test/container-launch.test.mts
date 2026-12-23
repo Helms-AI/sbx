@@ -43,6 +43,7 @@ function app(changes: Partial<Workload> = {}): Workload {
     ...changes,
   };
 }
+const required = <T,>(value: T | null | undefined): T => { assert.ok(value); return value; };
 const unexpected = (): never => assert.fail('unexpected runtime operation');
 const values: Values = {
   value: unexpected,
@@ -129,6 +130,27 @@ void test('invalid commands and endpoint shapes fail before publication', async 
   for (const row of [app({ ports: [port, port] }), app({ argv: ['a\0b'] }), app({ entrypoint: ['a\0b'] })])
     assert.throws(() => validateContainer(row), unsupported);
   assert.ok(!calls.some(([kind]) => kind === 'container'));
+});
+
+void test('with a machine for each container, every request names its machine and the other ones', async () => {
+  const capabilities = ['vm-per-container', 'scoped-volumes'];
+  const storage: Workload['storage'] = [{ kind: 'volume', source: 'data', target: '/data', lifetime: 'run', location }];
+  const { run, engine, calls } = fixture([publication], ['/cache'], capabilities);
+  const launcher = containerLauncher(run, engine, values, undefined, undefined, undefined, undefined, 'vm-per-container');
+  const [api, store] = [app({ networkAliases: ['web'] }), app({ id: 'store', storage })];
+  await launcher.prepare([api, store]);
+  await launcher.start(api);
+  await launcher.start(store);
+  const requests = (kind: string) => calls.filter(([made]) => made === kind).map(([, , request]) => request);
+  const [network] = requests('network');
+  assert.ok(network && 'members' in network);
+  assert.deepEqual([network.isolation, network.members?.length], ['vm-per-container', 2]);
+  const id = 'network-private';
+  assert.deepEqual(requests('volume'), [0, 1, 1].map((machine) => ({ network: { id, machine } })));
+  assert.deepEqual(requests('container').map((request) => request && 'network' in request ? request.network : undefined), [
+    { id, machine: 0, aliases: ['api', 'web'], peers: [{ machine: 1, aliases: ['store'] }] },
+    { id, machine: 1, aliases: ['store'], peers: [{ machine: 0, aliases: ['api', 'web'] }] },
+  ]);
 });
 
 void test('endpoint reconciliation checks host, target, protocol, cardinality and port range', async () => {
@@ -236,6 +258,14 @@ void test('compatibility launcher visits shared dependencies once and rejects un
     calls.filter(([k]) => k === 'container').map(([, name]) => name),
     ['db', 'api'],
   );
+  // The mode of the plan is kept, and an engine without it is refused before it is asked for anything.
+  required(plan.capabilities.network).isolation = 'vm-per-container';
+  const made = calls.length;
+  await assert.rejects(launchContainers(plan, run, engine), { code: 'PROVIDER_CAPABILITY' });
+  assert.equal(calls.length, made);
+  engine.capabilities = () => ['vm-per-container'];
+  await launchContainers(plan, run, engine);
+  assert.deepEqual(calls.slice(made).map(([kind, , request]) => [kind, request && 'isolation' in request]), [['network', true], ['container', false], ['container', false]]);
   const api = plan.workloads.find((row) => row.id === 'api');
   assert.ok(api);
   const edge = api.dependencies[0];

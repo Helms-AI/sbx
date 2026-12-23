@@ -3,7 +3,8 @@ import type { Data, DataObject } from '../compose/yaml.ts';
 import { isData } from '../data.ts';
 import { newIdentity } from '../domain/identity.ts';
 import type { Plan } from '../plan/contracts.ts';
-import type { Expected, Member, ResourceRequest, WorkloadRequest } from './providers.ts';
+import type { Expected, ResourceRequest, WorkloadRequest } from './providers.ts';
+import type { NetworkRequest, Place } from './runtime-contracts.ts';
 import type { Created, Observation, Publication, ResourceKind } from './docker-contracts.ts';
 import type { Logins, ProcessIdentity, ResourceRecord, RunRecord, RunStatus, RunStore } from './journal.ts';
 import type { Emit } from './events.ts';
@@ -27,8 +28,8 @@ interface ResourceDetails {
 }
 export interface Issue extends ResourceDetails {code: keyof typeof conflicts; message: string}
 type WorkRequest = Omit<WorkloadRequest, 'kind' | 'marks' | 'name'>;
-type CreateArgs = [kind: 'network', logical: string, request?: {members: Member[]} | undefined] |
-  [kind: 'volume', logical: string, request?: {network: {id: string}} | undefined] |
+type CreateArgs = [kind: 'network', logical: string, request?: Pick<NetworkRequest, 'isolation' | 'members'> | undefined] |
+  [kind: 'volume', logical: string, request?: {network: Place} | undefined] |
   [kind: 'container', logical: string, request: WorkRequest];
 type Read<T> = (expected: Expected, live: Observation) => T | Promise<T>;
 interface ResourceRef {id: string; logical: string; kind: ResourceKind}
