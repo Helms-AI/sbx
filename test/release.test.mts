@@ -144,5 +144,6 @@ void test('the verify command explains a failure and its usage', async (t) => {
   for (const args of [[], [r.directory], [r.directory, version, r.key, 'x']]) assert.equal(await verifyCommand({ args, ...r.io }), 2);
   // The keys in the script are the default.
   assert.equal(await verifyCommand({ args: [r.directory, version], ...r.io }), 1);
+  assert.ok(releaseKeys.length);
   assert.ok(releaseKeys.every((key) => Buffer.from(key, 'base64').length === 32));
 });
