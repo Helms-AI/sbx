@@ -7,7 +7,7 @@ import { join } from 'node:path';
 // anything of the release does.
 
 /** The public keys that sign sbx releases: the raw 32 bytes of each Ed25519 key, in base64. */
-export const releaseKeys: readonly string[] = [];
+export const releaseKeys: readonly string[] = ['WuQKZkfoVgtNx3dW2YB1GTX3cSitR3FY56j8jerJ6dA='];
 export const manifestName = 'release.json';
 export const signatureName = manifestName + '.sig';
 export const versionPattern = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
